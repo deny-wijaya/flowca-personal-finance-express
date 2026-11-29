@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { and, asc, eq, getTableColumns, sql } from "drizzle-orm";
+import { and, asc, eq, getTableColumns, or, sql } from "drizzle-orm";
 import type { Database } from "../../../shared/database/database.ts";
 import { isUniqueViolation } from "../../../shared/database/errors.ts";
 import { toPage, type PageRequest } from "../../../shared/domain/pagination.ts";
@@ -10,11 +10,14 @@ import { accounts, transactions } from "./transaction.table.ts";
 /**
  * Akun di Postgres. Saldo saat ini dihitung dengan satu query:
  *
- *   SELECT accounts.*, opening_balance + COALESCE(SUM(pemasukan − pengeluaran), 0) AS balance
- *   FROM accounts LEFT JOIN transactions ON transactions.account_id = accounts.id
+ *   SELECT accounts.*, opening_balance + COALESCE(SUM(CASE ... END), 0) AS balance
+ *   FROM accounts LEFT JOIN transactions
+ *     ON transactions.account_id = accounts.id OR transactions.to_account_id = accounts.id
  *   GROUP BY accounts.id
  *
  * LEFT JOIN supaya akun yang belum punya transaksi tetap muncul (SUM-nya NULL, lalu diganti 0).
+ * Kondisi OR membuat satu baris transfer ikut tergabung ke DUA akun: sekali ke akun asal dan sekali ke
+ * akun tujuan. CASE lalu menentukan tandanya: minus untuk akun asal, plus untuk akun tujuan.
  */
 export class PostgresAccountRepository implements AccountRepository {
   readonly #db: Database;
@@ -25,13 +28,20 @@ export class PostgresAccountRepository implements AccountRepository {
 
   async list(userId: string, page: PageRequest<AccountCursor>): Promise<AccountPage> {
     const { after } = page;
-    // Pemasukan dihitung positif, pengeluaran negatif. SUM bigint menghasilkan numeric (string di driver pg).
-    const balance = sql<number>`${accounts.openingBalance} + coalesce(sum(case when ${transactions.type} = 'income' then ${transactions.amount} else -${transactions.amount} end), 0)`.mapWith(Number);
+    // Pemasukan dan transfer masuk dihitung positif, pengeluaran dan transfer keluar negatif.
+    // SUM bigint menghasilkan numeric (string di driver pg), jadi diubah ke number.
+    const balance = sql<number>`${accounts.openingBalance} + coalesce(sum(
+      case
+        when ${transactions.type} = 'income' then ${transactions.amount}
+        when ${transactions.type} = 'expense' then -${transactions.amount}
+        when ${transactions.toAccountId} = ${accounts.id} then ${transactions.amount}
+        else -${transactions.amount}
+      end), 0)`.mapWith(Number);
 
     const rows = await this.#db
       .select({ ...getTableColumns(accounts), balance })
       .from(accounts)
-      .leftJoin(transactions, eq(transactions.accountId, accounts.id))
+      .leftJoin(transactions, or(eq(transactions.accountId, accounts.id), eq(transactions.toAccountId, accounts.id)))
       .where(
         and(
           eq(accounts.userId, userId),

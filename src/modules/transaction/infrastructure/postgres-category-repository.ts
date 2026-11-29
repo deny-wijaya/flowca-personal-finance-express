@@ -3,9 +3,8 @@ import { and, asc, eq, isNull, or, sql } from "drizzle-orm";
 import type { Database } from "../../../shared/database/database.ts";
 import { isUniqueViolation } from "../../../shared/database/errors.ts";
 import { toPage, type PageRequest } from "../../../shared/domain/pagination.ts";
-import { CategoryAlreadyExistsError, type Category, type NewCategory } from "../domain/category.ts";
+import { CategoryAlreadyExistsError, type Category, type CategoryType, type NewCategory } from "../domain/category.ts";
 import type { CategoryCursor, CategoryPage, CategoryRepository } from "../domain/category-repository.ts";
-import type { TransactionType } from "../domain/transaction.ts";
 import { categories } from "./transaction.table.ts";
 
 /**
@@ -19,7 +18,7 @@ export class PostgresCategoryRepository implements CategoryRepository {
     this.#db = db;
   }
 
-  async list(userId: string, filter: { type?: TransactionType }, page: PageRequest<CategoryCursor>): Promise<CategoryPage> {
+  async list(userId: string, filter: { type?: CategoryType }, page: PageRequest<CategoryCursor>): Promise<CategoryPage> {
     const { after } = page;
     const rows = await this.#db
       .select()

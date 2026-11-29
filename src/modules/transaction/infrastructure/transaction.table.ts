@@ -1,7 +1,7 @@
 import { sql } from "drizzle-orm";
-import { bigint, index, pgEnum, pgTable, primaryKey, text, timestamp, uniqueIndex, varchar } from "drizzle-orm/pg-core";
+import { bigint, check, index, pgEnum, pgTable, primaryKey, text, timestamp, uniqueIndex, varchar } from "drizzle-orm/pg-core";
 import { ACCOUNT_KINDS, MAX_ACCOUNT_NAME_LENGTH } from "../domain/account.ts";
-import { MAX_CATEGORY_NAME_LENGTH } from "../domain/category.ts";
+import { CATEGORY_TYPES, MAX_CATEGORY_NAME_LENGTH } from "../domain/category.ts";
 import { MAX_NOTE_LENGTH, TRANSACTION_TYPES } from "../domain/transaction.ts";
 
 /**
@@ -10,6 +10,9 @@ import { MAX_NOTE_LENGTH, TRANSACTION_TYPES } from "../domain/transaction.ts";
  * dan tipe hasil query. Kiri = nama properti di TypeScript, argumen pertama = nama kolom di database.
  */
 export const transactionType = pgEnum("transaction_type", TRANSACTION_TYPES);
+
+/** Jenis kategori dipisah dari jenis transaksi, supaya database tidak mengizinkan kategori berjenis transfer. */
+export const categoryType = pgEnum("category_type", CATEGORY_TYPES);
 
 export const accountKind = pgEnum("account_kind", ACCOUNT_KINDS);
 
@@ -49,7 +52,7 @@ export const categories = pgTable(
     id: text("id").primaryKey(),
     userId: text("user_id"),
     name: varchar("name", { length: MAX_CATEGORY_NAME_LENGTH }).notNull(),
-    type: transactionType("type").notNull(),
+    type: categoryType("type").notNull(),
     // precision 3 (milidetik) karena dipakai di cursor pagination, sama seperti accounts.created_at.
     createdAt: timestamp("created_at", { withTimezone: true, precision: 3 }).notNull().defaultNow(),
   },
@@ -73,12 +76,13 @@ export const transactions = pgTable(
     // Diisi dari tabel categories. ON DELETE NO ACTION (bawaan Postgres): kategori yang masih dipakai
     // transaksi tidak bisa dihapus. Dipilih NO ACTION, bukan RESTRICT, karena NO ACTION dicek di akhir
     // statement, jadi saat user dihapus, kategori dan transaksinya bisa ikut terhapus bersamaan (cascade).
-    categoryId: text("category_id")
-      .notNull()
-      .references(() => categories.id),
+    // Kosong untuk transfer, wajib untuk pemasukan dan pengeluaran (dijaga CHECK di bawah).
+    categoryId: text("category_id").references(() => categories.id),
     // Boleh kosong untuk transaksi lama yang dicatat sebelum fitur akun ada. Transaksi baru wajib
     // punya akun, dan aturan itu dicek di use case CreateTransaction. ON DELETE NO ACTION seperti kategori.
     accountId: text("account_id").references(() => accounts.id),
+    // Akun tujuan transfer. Kosong untuk pemasukan dan pengeluaran.
+    toAccountId: text("to_account_id").references(() => accounts.id),
     note: varchar("note", { length: MAX_NOTE_LENGTH }),
     occurredAt: timestamp("occurred_at", { withTimezone: true }).notNull(),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
@@ -87,10 +91,20 @@ export const transactions = pgTable(
   // Dashboard dan menu Transaksi selalu memfilter berdasarkan pemilik, rentang occurred_at, lalu
   // mengurutkan per halaman dengan (occurred_at, id). Index gabungan dengan urutan kolom yang sama
   // membuat Postgres bisa langsung melompat ke posisi cursor tanpa membaca baris sebelumnya.
-  // Index kedua dipakai saat menghitung saldo akun (SUM transaksi per account_id).
+  // Index kedua dan ketiga dipakai saat menghitung saldo akun (transaksi per account_id dan transfer
+  // masuk per to_account_id).
   (table) => [
     index("transactions_user_id_occurred_at_id_idx").on(table.userId, table.occurredAt, table.id),
     index("transactions_account_id_idx").on(table.accountId),
+    index("transactions_to_account_id_idx").on(table.toAccountId),
+    // Aturan bentuk transaksi dijaga juga oleh database, bukan hanya oleh domain (API-CONTRACT.md 4.12).
+    // type dibandingkan sebagai text: nilai enum 'transfer' baru ditambahkan di migration yang sama, dan
+    // Postgres tidak mengizinkan nilai enum baru dipakai sebelum transaksi yang menambahkannya di-commit.
+    check(
+      "transactions_shape_check",
+      sql`(${table.type}::text = 'transfer' and ${table.categoryId} is null and ${table.accountId} is not null and ${table.toAccountId} is not null and ${table.toAccountId} <> ${table.accountId})
+        or (${table.type}::text <> 'transfer' and ${table.categoryId} is not null and ${table.toAccountId} is null)`,
+    ),
   ],
 );
 

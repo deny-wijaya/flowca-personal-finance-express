@@ -13,8 +13,8 @@ import type {
 import { InMemoryAccountRepository, type LedgerEntry } from "./in-memory-account-repository.ts";
 import { InMemoryCategoryRepository } from "./in-memory-category-repository.ts";
 
-/** Isi satu baris tabel transactions: sama dengan Transaction, tanpa nama kategori (didapat dari JOIN). */
-export type StoredTransaction = Omit<Transaction, "category" | "account">;
+/** Isi satu baris tabel transactions: sama dengan Transaction, tanpa nama kategori dan akun (didapat dari JOIN). */
+export type StoredTransaction = Omit<Transaction, "category" | "account" | "toAccount">;
 
 /**
  * Implementasi repository yang menyimpan data di memori proses. Dipakai oleh test supaya tidak butuh Docker.
@@ -97,7 +97,8 @@ export class InMemoryTransactionRepository implements TransactionRepository {
   }
 
   async summarize(userId: string, range: DateRange): Promise<TransactionTotals> {
-    const rows = this.#matching(userId, range);
+    // Transfer tidak dihitung di ringkasan (API-CONTRACT.md bagian 4.5).
+    const rows = this.#matching(userId, range).filter((trx) => trx.type !== "transfer");
     const expenseMap = new Map<string, { categoryId: string; category: string; amount: number }>();
     let totalIncome = 0;
     let totalExpense = 0;
@@ -106,9 +107,10 @@ export class InMemoryTransactionRepository implements TransactionRepository {
         totalIncome += trx.amount;
       } else {
         totalExpense += trx.amount;
-        const item = expenseMap.get(trx.categoryId) ?? { categoryId: trx.categoryId, category: trx.category, amount: 0 };
+        const categoryId = trx.categoryId ?? "";
+        const item = expenseMap.get(categoryId) ?? { categoryId, category: trx.category ?? "", amount: 0 };
         item.amount += trx.amount;
-        expenseMap.set(trx.categoryId, item);
+        expenseMap.set(categoryId, item);
       }
     }
     // Urutan sama dengan query Postgres: nominal terbesar dulu, lalu nama kategori A-Z kalau nominalnya sama.
@@ -118,7 +120,12 @@ export class InMemoryTransactionRepository implements TransactionRepository {
   }
 
   #withCategory(row: StoredTransaction): Transaction {
-    return { ...row, category: this.#categories.nameOf(row.categoryId), account: this.#accounts.nameOf(row.accountId) };
+    return {
+      ...row,
+      category: row.categoryId ? this.#categories.nameOf(row.categoryId) : null,
+      account: this.#accounts.nameOf(row.accountId),
+      toAccount: this.#accounts.nameOf(row.toAccountId),
+    };
   }
 
   #matching(userId: string, filter: TransactionFilter): Transaction[] {
@@ -132,8 +139,9 @@ export class InMemoryTransactionRepository implements TransactionRepository {
         if (filter.to && time > filter.to.getTime()) return false;
         if (filter.type && trx.type !== filter.type) return false;
         if (filter.categoryId && trx.categoryId !== filter.categoryId) return false;
-        if (filter.accountId && trx.accountId !== filter.accountId) return false;
-        if (q && !`${trx.note ?? ""} ${trx.category}`.toLowerCase().includes(q)) return false;
+        // Transfer ikut cocok kalau akun ini akun asal atau akun tujuannya, sama seperti query Postgres.
+        if (filter.accountId && trx.accountId !== filter.accountId && trx.toAccountId !== filter.accountId) return false;
+        if (q && !`${trx.note ?? ""} ${trx.category ?? ""}`.toLowerCase().includes(q)) return false;
         return true;
       });
   }
@@ -153,7 +161,7 @@ function newestFirst(a: Pick<Transaction, "occurredAt" | "id">, b: Pick<Transact
  */
 export function createSeedTransactions(userId: string, accountId: string | null, now: Date = new Date()): StoredTransaction[] {
   const day = (d: number) => new Date(now.getFullYear(), now.getMonth(), Math.min(d, now.getDate()), 9);
-  const rows: Omit<NewTransaction, "accountId">[] = [
+  const rows: Omit<NewTransaction, "accountId" | "toAccountId">[] = [
     { type: "income", amount: 12_500_000, categoryId: "cat_income_gaji", note: "Gaji bulanan", occurredAt: day(1) },
     { type: "expense", amount: 1_850_000, categoryId: "cat_expense_tagihan", note: "Cicilan kos", occurredAt: day(2) },
     { type: "expense", amount: 450_000, categoryId: "cat_expense_tagihan", note: "Token listrik PLN", occurredAt: day(3) },
@@ -166,6 +174,7 @@ export function createSeedTransactions(userId: string, accountId: string | null,
   return rows.map((row, index) => ({
     ...row,
     accountId,
+    toAccountId: null,
     userId,
     id: `seed-${index + 1}-${userId}`,
     createdAt: row.occurredAt,

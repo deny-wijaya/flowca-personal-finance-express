@@ -1,6 +1,10 @@
 import { ConflictError, ValidationError } from "../../../shared/domain/errors.ts";
 import type { TransactionType } from "./transaction.ts";
 
+/** Jenis kategori. Transfer tidak memakai kategori, jadi tidak ada kategori berjenis transfer. */
+export const CATEGORY_TYPES = ["income", "expense"] as const satisfies readonly TransactionType[];
+export type CategoryType = (typeof CATEGORY_TYPES)[number];
+
 /**
  * Kategori transaksi (API-CONTRACT.md bagian 4.6).
  * Kategori bawaan punya `userId` null dan dipakai semua user. Kategori kustom dibuat user lewat
@@ -11,7 +15,7 @@ export type Category = {
   /** null untuk kategori bawaan. */
   userId: string | null;
   name: string;
-  type: TransactionType;
+  type: CategoryType;
   createdAt: Date;
 };
 
@@ -38,7 +42,7 @@ export const DEFAULT_CATEGORIES = [
   { id: "cat_income_hadiah", name: "Hadiah", type: "income" },
   { id: "cat_income_investasi", name: "Investasi", type: "income" },
   { id: "cat_income_lainnya", name: "Lainnya", type: "income" },
-] as const satisfies readonly { id: string; name: string; type: TransactionType }[];
+] as const satisfies readonly { id: string; name: string; type: CategoryType }[];
 
 /**
  * Waktu dibuat untuk kategori bawaan: 1 Jan 2000 ditambah urutannya dalam detik.
@@ -74,7 +78,7 @@ export class CategoryAlreadyExistsError extends ConflictError {
  * `category` null berarti kategori tidak ada ATAU milik user lain. Pesannya sengaja sama untuk
  * kedua kasus, supaya keberadaan kategori user lain tidak bocor.
  */
-export function assertCategoryFits(category: Category | null, type: TransactionType): asserts category is Category {
+export function assertCategoryFits(category: Category | null, type: CategoryType): asserts category is Category {
   if (!category) throw new ValidationError("Kategori tidak ditemukan", "category_id");
   if (category.type !== type) {
     const label = type === "income" ? "pemasukan" : "pengeluaran";

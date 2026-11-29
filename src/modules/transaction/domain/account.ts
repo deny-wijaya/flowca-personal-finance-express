@@ -19,7 +19,7 @@ export type Account = {
   createdAt: Date;
 };
 
-/** Akun beserta saldo saat ini: openingBalance + semua pemasukan − semua pengeluaran di akun itu. */
+/** Akun beserta saldo saat ini: openingBalance + pemasukan − pengeluaran + transfer masuk − transfer keluar. */
 export type AccountWithBalance = Account & { balance: number };
 
 export type NewAccount = Pick<Account, "name" | "kind" | "openingBalance">;
@@ -56,6 +56,6 @@ export class AccountAlreadyExistsError extends ConflictError {
  * `account` null berarti akun tidak ada ATAU milik user lain. Pesannya sengaja sama untuk kedua kasus,
  * supaya keberadaan akun user lain tidak bocor.
  */
-export function assertAccountFound(account: Account | null): asserts account is Account {
-  if (!account) throw new ValidationError("Akun tidak ditemukan", "account_id");
+export function assertAccountFound(account: Account | null, field: "account_id" | "to_account_id" = "account_id"): asserts account is Account {
+  if (!account) throw new ValidationError("Akun tidak ditemukan", field);
 }

@@ -368,6 +368,43 @@ describe("/api/v1/accounts", () => {
     expect(budiList.body.data.map((a: { name: string }) => a.name)).toEqual(["Dompet Budi"]);
   });
 
+  it("POST transfer dibalas TransactionDto dengan to_account, dan saldo kedua akun ikut berubah", async () => {
+    const mandiri = await createAccount(api, "Mandiri", 5_000_000);
+    const bca = await createAccount(api, "BCA");
+    const transfer = { type: "transfer", amount: 2_000_000, account_id: mandiri, to_account_id: bca, note: "Pindah dana darurat", occurred_at: "2026-11-10T10:00:00+07:00" };
+
+    const res = await api.post("/api/v1/transactions").send(transfer).expect(201);
+    expect(res.body.data).toMatchObject({
+      type: "transfer",
+      category_id: null,
+      category: null,
+      account_id: mandiri,
+      account: "Mandiri",
+      to_account_id: bca,
+      to_account: "BCA",
+    });
+
+    // Dibandingkan sebagai objek per nama, karena dua akun yang dibuat di milidetik yang sama diurutkan berdasarkan id acak.
+    const accounts: { name: string; balance: number }[] = (await api.get("/api/v1/accounts").expect(200)).body.data;
+    expect(Object.fromEntries(accounts.map((a) => [a.name, a.balance]))).toEqual({ Mandiri: 3_000_000, BCA: 2_000_000 });
+
+    const summary = await api.get("/api/v1/summary").query({ from: "2026-11-01T00:00:00+07:00", to: "2026-11-30T23:59:59+07:00" }).expect(200);
+    expect(summary.body.data).toMatchObject({ total_income: 0, total_expense: 0, transaction_count: 0 });
+  });
+
+  it("POST transfer yang salah bentuk dibalas 400 di field yang tepat", async () => {
+    const mandiri = await createAccount(api, "Mandiri");
+    const base = { type: "transfer", amount: 10_000, account_id: mandiri, occurred_at: "2026-11-10T10:00:00+07:00" };
+    const fieldErrorOf = async (body: object) => (await api.post("/api/v1/transactions").send(body).expect(400)).body.error.details.fieldErrors;
+
+    expect(await fieldErrorOf(base)).toEqual({ to_account_id: ["Pilih akun tujuan"] });
+    expect(await fieldErrorOf({ ...base, to_account_id: mandiri })).toEqual({ to_account_id: ["Akun tujuan harus berbeda dari akun asal"] });
+    expect(await fieldErrorOf({ ...base, to_account_id: "acc_tidak_ada" })).toEqual({ to_account_id: ["Akun tidak ditemukan"] });
+    expect(await fieldErrorOf({ ...base, to_account_id: "acc_x", category_id: "cat_expense_lainnya" })).toEqual({ category_id: ["Transfer tidak memakai kategori"] });
+    expect(await fieldErrorOf({ ...gojek, account_id: mandiri, to_account_id: mandiri })).toEqual({ to_account_id: ["Akun tujuan hanya untuk transfer"] });
+    expect(await fieldErrorOf({ ...gojek, account_id: mandiri, category_id: undefined })).toEqual({ category_id: ["Kategori wajib diisi"] });
+  });
+
   it("POST nama dobel dibalas 409 ACCOUNT_ALREADY_EXISTS, jenis dan saldo yang salah dibalas 400", async () => {
     await createAccount(api, "BCA");
     const dup = await api.post("/api/v1/accounts").send({ name: "bca", kind: "bank", opening_balance: 0 }).expect(409);

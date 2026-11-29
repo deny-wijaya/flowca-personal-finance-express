@@ -1,4 +1,4 @@
-import { NotFoundError } from "../../../shared/domain/errors.ts";
+import { NotFoundError, ValidationError } from "../../../shared/domain/errors.ts";
 import { assertAccountFound } from "../domain/account.ts";
 import type { AccountRepository } from "../domain/account-repository.ts";
 import { assertCategoryFits } from "../domain/category.ts";
@@ -39,11 +39,17 @@ export class BulkUpdateTransactions {
     const unique = [...new Set(ids)];
     const transactions = await this.#repository.findManyByIds(userId, unique);
     if (transactions.length !== unique.length) throw new NotFoundError(NOT_ALL_FOUND);
+    // Transfer tidak punya kategori dan punya dua akun, jadi "Ubah kategori" dan "Pindah akun" tidak berlaku.
+    if (transactions.some((trx) => trx.type === "transfer")) {
+      throw new ValidationError("Transfer tidak bisa diubah lewat aksi massal. Ubah satu per satu, ya.", "ids");
+    }
 
     if (changes.categoryId !== undefined) {
       // Kategori harus cocok dengan jenis SETIAP transaksi, aturan yang sama dengan PATCH satu transaksi.
       const category = await this.#categories.findById(userId, changes.categoryId);
-      for (const trx of transactions) assertCategoryFits(category, trx.type);
+      for (const trx of transactions) {
+        if (trx.type !== "transfer") assertCategoryFits(category, trx.type);
+      }
     }
     if (changes.accountId !== undefined) {
       assertAccountFound(await this.#accounts.findById(userId, changes.accountId));
