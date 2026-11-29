@@ -77,7 +77,7 @@ Kita memakai cursor, bukan offset (`page=2`), karena data transaksi terus bertam
 | `GET` | `/transactions` | Wajib | `from`, `to`, `type`, `category_id`, `account_id`, `q`, `limit`, `cursor`, semua opsional (lihat 4.4) | `TransactionDto[]` dengan `page` |
 | `GET` | `/summary` | Wajib | `from`, `to` wajib (lihat 4.5) | `SummaryDto` |
 | `GET` | `/transactions/:id` | Wajib | - | `TransactionDto` |
-| `POST` | `/transactions` | Wajib | `{ type, amount, category_id, account_id, note?, occurred_at }` (lihat 4.7 dan 4.9) | `TransactionDto`, status `201` |
+| `POST` | `/transactions` | Wajib | `{ type, amount, category_id, account_id, to_account_id?, note?, occurred_at }` (lihat 4.7, 4.9, dan 4.12) | `TransactionDto`, status `201` |
 | `PATCH` | `/transactions/:id` | Wajib | Minimal satu field dari body `POST` | `TransactionDto` |
 | `DELETE` | `/transactions/:id` | Wajib | - | Kosong, status `204` |
 | `POST` | `/transactions/bulk-delete` | Wajib | `{ ids }` (lihat 4.11) | `{ deleted }` |
@@ -117,6 +117,8 @@ Frontend sebaiknya menghapus token yang tersimpan dan mengarahkan pengguna ke la
   "category": "Transportasi",
   "account_id": "acc_5d0f7c2e-8a41-4b6e-9c3d-2f1e0a9b8c7d",
   "account": "BCA",
+  "to_account_id": null,
+  "to_account": null,
   "note": "Gojek ke kantor",
   "occurred_at": "2026-11-06T02:00:00.000Z",
   "created_at": "2026-11-06T02:00:00.000Z",
@@ -124,9 +126,31 @@ Frontend sebaiknya menghapus token yang tersimpan dan mengarahkan pengguna ke la
 }
 ```
 
-`account_id` dan `account` (nama akun) bernilai `null` untuk transaksi lama yang dicatat sebelum fitur akun ada. Frontend menampilkannya sebagai "Tanpa akun".
+`type` bernilai `income`, `expense`, atau `transfer`. Transfer adalah perpindahan uang antar akun milik pengguna yang sama (lihat 4.12). Contoh `TransactionDto` untuk transfer:
 
-`category_id` adalah id kategori yang disimpan di transaksi. `category` adalah nama kategori itu saat response dibuat, supaya frontend bisa langsung menampilkannya tanpa request tambahan ke `GET /categories`.
+```json
+{
+  "id": "trx_7b2e9d10-4c3a-4f8e-a1b2-c3d4e5f60718",
+  "type": "transfer",
+  "amount": 2000000,
+  "category_id": null,
+  "category": null,
+  "account_id": "acc_5d0f7c2e-8a41-4b6e-9c3d-2f1e0a9b8c7d",
+  "account": "Mandiri",
+  "to_account_id": "acc_0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d",
+  "to_account": "BCA",
+  "note": "Pindah dana darurat",
+  "occurred_at": "2026-11-28T03:00:00.000Z",
+  "created_at": "2026-11-28T03:00:00.000Z",
+  "updated_at": "2026-11-28T03:00:00.000Z"
+}
+```
+
+`account_id` dan `account` (nama akun) bernilai `null` untuk transaksi lama yang dicatat sebelum fitur akun ada. Frontend menampilkannya sebagai "Tanpa akun". Untuk transfer, `account_id` adalah akun asal dan selalu terisi.
+
+`to_account_id` dan `to_account` adalah akun tujuan transfer. Keduanya hanya terisi kalau `type` bernilai `transfer`, dan bernilai `null` untuk pemasukan dan pengeluaran.
+
+`category_id` adalah id kategori yang disimpan di transaksi. `category` adalah nama kategori itu saat response dibuat, supaya frontend bisa langsung menampilkannya tanpa request tambahan ke `GET /categories`. Keduanya bernilai `null` untuk transfer, karena transfer tidak memakai kategori.
 
 Field `created_at` dan `updated_at` belum dipakai frontend. Schema zod di frontend mengabaikan field tambahan, jadi kedua field ini aman ditambahkan.
 
@@ -297,10 +321,10 @@ Dipanggil saat pengguna membuka menu **Transaksi** (daftar transaksi bulan yang 
 | Query | Aturan |
 |---|---|
 | `from`, `to` | ISO 8601 dengan offset. Batas waktu `occurred_at`, keduanya inklusif |
-| `type` | `income` atau `expense` |
-| `category_id` | Id kategori, misalnya `cat_expense_transportasi` |
-| `account_id` | Id akun, misalnya `acc_5d0f7c2e-8a41-4b6e-9c3d-2f1e0a9b8c7d` |
-| `q` | Kata pencarian, 1-100 karakter setelah di-trim. Mencari di `note` dan nama kategori tanpa membedakan huruf besar dan kecil. `q=gojek` cocok dengan catatan "Gojek ke kantor" |
+| `type` | `income`, `expense`, atau `transfer` |
+| `category_id` | Id kategori, misalnya `cat_expense_transportasi`. Transfer tidak pernah cocok dengan filter ini, karena tidak punya kategori |
+| `account_id` | Id akun, misalnya `acc_5d0f7c2e-8a41-4b6e-9c3d-2f1e0a9b8c7d`. Transfer ikut cocok kalau akun ini adalah akun asal maupun akun tujuannya |
+| `q` | Kata pencarian, 1-100 karakter setelah di-trim. Mencari di `note` dan nama kategori tanpa membedakan huruf besar dan kecil. `q=gojek` cocok dengan catatan "Gojek ke kantor". Transfer hanya dicari di `note` |
 | `limit`, `cursor` | Lihat aturan pagination di bagian 1 |
 
 Urutannya selalu dari `occurred_at` terbaru. Kalau dua transaksi punya `occurred_at` yang sama, yang `id`-nya lebih besar ditaruh lebih dulu, supaya urutan antarhalaman tetap stabil.
@@ -318,6 +342,8 @@ Urutannya selalu dari `occurred_at` terbaru. Kalau dua transaksi punya `occurred
       "category": "Transportasi",
       "account_id": "acc_5d0f7c2e-8a41-4b6e-9c3d-2f1e0a9b8c7d",
       "account": "BCA",
+      "to_account_id": null,
+      "to_account": null,
       "note": "Gojek ke kantor",
       "occurred_at": "2026-11-06T02:00:00.000Z",
       "created_at": "2026-11-06T02:00:00.000Z",
@@ -361,6 +387,8 @@ Batas bulan dikirim oleh frontend lengkap dengan offset zona waktunya, sama sepe
 ```
 
 `net_cashflow` adalah `total_income - total_expense` dan bisa negatif. `income_count` dan `expense_count` adalah jumlah transaksi per jenis, yang ditampilkan sebagai "N transaksi" di kartu Masuk dan Keluar menu Dashboard. `expense_by_category` diurutkan dari nominal terbesar (kalau nominalnya sama, urut nama kategori A-Z) dan hanya berisi kategori yang punya pengeluaran di periode itu. Kalau tidak ada transaksi, semua angka bernilai `0` dan `expense_by_category` berupa array kosong.
+
+**Transfer tidak dihitung di ringkasan.** Transfer hanya memindahkan uang antar akun milik pengguna yang sama, jadi tidak menambah pemasukan atau pengeluaran. Semua angka di `SummaryDto`, termasuk `transaction_count`, hanya menghitung pemasukan dan pengeluaran. Akibatnya, `transaction_count` selalu sama dengan `income_count + expense_count`. Karena menu **Anggaran** memakai `expense_by_category`, transfer juga tidak memakai anggaran.
 
 **Gagal validasi: `400 VALIDATION_ERROR`**
 
@@ -476,7 +504,7 @@ Akun adalah tempat uang disimpan, misalnya Tunai, BCA, atau GoPay. Setiap akun m
 |---|---|
 | `kind` | `cash` (tunai), `bank` (rekening bank), `ewallet` (dompet digital), atau `credit` (kartu kredit) |
 | `opening_balance` | Saldo saat akun mulai dicatat di aplikasi, diisi pengguna saat membuat akun. Tidak berubah oleh transaksi |
-| `balance` | Saldo saat ini, dihitung ulang setiap request: `opening_balance` + semua pemasukan − semua pengeluaran di akun itu, tanpa batas tanggal. Tidak disimpan di database, supaya selalu cocok dengan daftar transaksi |
+| `balance` | Saldo saat ini, dihitung ulang setiap request: `opening_balance` + semua pemasukan − semua pengeluaran + transfer masuk − transfer keluar di akun itu, tanpa batas tanggal. Tidak disimpan di database, supaya selalu cocok dengan daftar transaksi |
 
 Kedua saldo boleh negatif, misalnya tagihan kartu kredit.
 
@@ -582,7 +610,7 @@ Sukses dibalas `200` dengan jumlah transaksi yang dihapus:
 
 **`POST /transactions/bulk-update`**
 
-Mengganti kategori, akun, atau keduanya untuk semua transaksi yang dipilih. Minimal satu dari `category_id` dan `account_id` harus dikirim.
+Mengganti kategori, akun, atau keduanya untuk semua transaksi yang dipilih. Minimal satu dari `category_id` dan `account_id` harus dikirim. Transfer tidak bisa diubah lewat endpoint ini, karena transfer tidak punya kategori dan punya dua akun. Transfer tetap bisa dihapus lewat `bulk-delete`.
 
 ```json
 { "ids": ["trx_1", "trx_2"], "changes": { "category_id": "cat_expense_transportasi" } }
@@ -599,5 +627,43 @@ Sukses dibalas `200` dengan jumlah transaksi yang diubah:
 | `changes` kosong | `400 VALIDATION_ERROR` di `details.fieldErrors.changes`: "Pilih kategori atau akun yang mau diubah" |
 | Kategori tidak ditemukan, atau jenisnya tidak cocok dengan salah satu transaksi (misalnya kategori pengeluaran untuk pemasukan) | `400 VALIDATION_ERROR` di `details.fieldErrors.category_id`, dengan pesan yang sama seperti bagian 4.7 |
 | Akun tidak ditemukan atau milik pengguna lain | `400 VALIDATION_ERROR` di `details.fieldErrors.account_id`: "Akun tidak ditemukan" |
+| Salah satu transaksi yang dipilih adalah transfer | `400 VALIDATION_ERROR` di `details.fieldErrors.ids`: "Transfer tidak bisa diubah lewat aksi massal. Ubah satu per satu, ya." |
 
 Karena kategori harus cocok dengan jenis transaksi, frontend sebaiknya hanya menawarkan **Ubah kategori** kalau semua transaksi yang dipilih berjenis sama.
+
+### 4.12 Transfer antar akun (`POST` dan `PATCH /transactions`)
+
+Dipanggil dari tab **Transfer** di form **Tambah transaksi** dan sheet **Ubah transaksi**, misalnya saat pengguna memindahkan Rp 2.000.000 dari Mandiri ke BCA, atau top up GoPay dari BCA. Transfer disimpan sebagai satu transaksi dengan `type` `transfer`, jadi muncul di menu **Transaksi**, bisa diubah, dan bisa dihapus seperti transaksi lain.
+
+```json
+{
+  "type": "transfer",
+  "amount": 2000000,
+  "account_id": "acc_5d0f7c2e-8a41-4b6e-9c3d-2f1e0a9b8c7d",
+  "to_account_id": "acc_0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d",
+  "note": "Pindah dana darurat",
+  "occurred_at": "2026-11-28T10:00:00+07:00"
+}
+```
+
+| Field | Aturan untuk transfer |
+|---|---|
+| `amount`, `note`, `occurred_at` | Sama seperti pemasukan dan pengeluaran |
+| `account_id` | Wajib, akun asal. Saldonya berkurang sebesar `amount` |
+| `to_account_id` | Wajib, akun tujuan. Saldonya bertambah sebesar `amount`. Harus berbeda dari `account_id` |
+| `category_id` | Tidak boleh dikirim, atau dikirim `null` |
+
+Semua kesalahan dibalas `400 VALIDATION_ERROR`:
+
+| Kondisi | Field di `details.fieldErrors` | Pesan |
+|---|---|---|
+| `to_account_id` tidak dikirim pada transfer | `to_account_id` | "Pilih akun tujuan" |
+| `to_account_id` sama dengan `account_id` | `to_account_id` | "Akun tujuan harus berbeda dari akun asal" |
+| `to_account_id` tidak ada atau milik pengguna lain | `to_account_id` | "Akun tidak ditemukan" |
+| `category_id` dikirim pada transfer | `category_id` | "Transfer tidak memakai kategori" |
+| `to_account_id` dikirim pada pemasukan atau pengeluaran | `to_account_id` | "Akun tujuan hanya untuk transfer" |
+| `category_id` tidak dikirim pada pemasukan atau pengeluaran | `category_id` | "Kategori wajib diisi" (sama seperti sebelumnya) |
+
+Pada `PATCH`, aturan ini dicek terhadap gabungan data lama dan perubahan, sama seperti bagian 4.7. Untuk mengubah transfer menjadi pengeluaran, kirim `type`, `category_id`, dan `to_account_id: null` sekaligus. Untuk mengubah pengeluaran menjadi transfer, kirim `type`, `to_account_id`, dan `category_id: null` sekaligus.
+
+Transfer tidak mengubah total saldo semua akun, karena yang berkurang di akun asal sama dengan yang bertambah di akun tujuan. Transfer juga tidak dihitung di `GET /summary` (bagian 4.5).
