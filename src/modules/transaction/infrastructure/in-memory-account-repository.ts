@@ -5,7 +5,7 @@ import type { AccountCursor, AccountPage, AccountRepository } from "../domain/ac
 import type { TransactionType } from "../domain/transaction.ts";
 
 /** Satu baris transaksi yang dibutuhkan untuk menghitung saldo akun. */
-export type LedgerEntry = { accountId: string | null; type: TransactionType; amount: number };
+export type LedgerEntry = { accountId: string | null; toAccountId: string | null; type: TransactionType; amount: number };
 
 /**
  * Akun di memori untuk test. Saldo dihitung dari `ledger`, yaitu fungsi yang mengembalikan transaksi
@@ -53,7 +53,13 @@ export class InMemoryAccountRepository implements AccountRepository {
   #withBalance(account: Account): AccountWithBalance {
     let balance = account.openingBalance;
     for (const entry of this.#ledger()) {
-      if (entry.accountId === account.id) balance += entry.type === "income" ? entry.amount : -entry.amount;
+      // Transfer mengurangi saldo akun asal dan menambah saldo akun tujuan, sama seperti CASE di Postgres.
+      if (entry.type === "transfer") {
+        if (entry.accountId === account.id) balance -= entry.amount;
+        if (entry.toAccountId === account.id) balance += entry.amount;
+      } else if (entry.accountId === account.id) {
+        balance += entry.type === "income" ? entry.amount : -entry.amount;
+      }
     }
     return { ...account, balance };
   }

@@ -65,11 +65,18 @@ export const bulkUpdateBodySchema = z.object({
 
 export const transactionIdParamsSchema = z.object({ id: z.string().min(1) });
 
+/**
+ * `category_id` dan `to_account_id` boleh tidak dikirim atau dikirim null. Mana yang wajib bergantung pada
+ * `type` (transfer atau bukan), dan aturan itu dicek di domain (assertValidTransaction), bukan di sini.
+ * Tidak memakai transform ke null, supaya PATCH tetap bisa membedakan "tidak dikirim" (undefined)
+ * dari "sengaja dikosongkan" (null).
+ */
 export const createTransactionBodySchema = z.object({
-  type: z.enum(TRANSACTION_TYPES, { message: "Jenis harus income atau expense" }),
+  type: z.enum(TRANSACTION_TYPES, { message: "Jenis harus income, expense, atau transfer" }),
   amount: z.number({ message: "Nominal wajib berupa angka" }),
-  category_id: z.string({ message: "Kategori wajib diisi" }).trim().min(1, "Kategori wajib diisi"),
+  category_id: z.string({ message: "Kategori wajib diisi" }).trim().min(1, "Kategori wajib diisi").nullish(),
   account_id: z.string({ message: "Akun wajib diisi" }).trim().min(1, "Akun wajib diisi"),
+  to_account_id: z.string({ message: "Akun tujuan harus berupa id akun" }).trim().min(1, "Pilih akun tujuan").nullish(),
   note: z.string().trim().nullish().transform((value) => value || null),
   occurred_at: isoDateTime.transform((value) => new Date(value)),
 });
@@ -88,6 +95,8 @@ export function toTransactionDto(trx: Transaction) {
     category: trx.category,
     account_id: trx.accountId,
     account: trx.account,
+    to_account_id: trx.toAccountId,
+    to_account: trx.toAccount,
     note: trx.note,
     occurred_at: trx.occurredAt.toISOString(),
     created_at: trx.createdAt.toISOString(),

@@ -35,6 +35,7 @@ describe.skipIf(!url)("PostgresTransactionRepository", () => {
     amount: 12_500_000,
     categoryId: "cat_income_gaji",
     accountId: null,
+    toAccountId: null,
     note: "Gaji bulanan",
     occurredAt: new Date("2026-11-01T09:00:00+07:00"),
   };
@@ -43,6 +44,7 @@ describe.skipIf(!url)("PostgresTransactionRepository", () => {
     amount: 64_000,
     categoryId: "cat_expense_transportasi",
     accountId: null,
+    toAccountId: null,
     note: "Gojek ke kantor",
     occurredAt: new Date("2026-11-06T09:00:00+07:00"),
   };
@@ -343,6 +345,43 @@ describe.skipIf(!url)("PostgresTransactionRepository", () => {
 
       const filtered = await repository.list(RANI, { accountId: bca.id }, firstPage);
       expect(filtered.items.map((t) => t.id)).toEqual([withAccount.id]);
+    });
+
+    it("transfer: saldo dihitung dengan JOIN ... OR, akun asal berkurang dan akun tujuan bertambah", async () => {
+      const mandiri = await accountRepository.create(RANI, { name: "Mandiri", kind: "bank", openingBalance: 5_000_000 });
+      const bca = await accountRepository.create(RANI, { name: "BCA", kind: "bank", openingBalance: 0 });
+      const transfer = await repository.create(RANI, {
+        ...gojek,
+        type: "transfer",
+        amount: 2_000_000,
+        categoryId: null,
+        accountId: mandiri.id,
+        toAccountId: bca.id,
+        note: "Pindah dana darurat",
+      });
+      await repository.create(RANI, { ...gojek, accountId: bca.id });
+
+      expect(transfer).toMatchObject({ category: null, account: "Mandiri", toAccount: "BCA" });
+      const balances = Object.fromEntries((await accountRepository.list(RANI, { limit: 20 })).items.map((a) => [a.name, a.balance]));
+      expect(balances).toEqual({ Mandiri: 3_000_000, BCA: 2_000_000 - 64_000 });
+
+      // Filter akun BCA: transfer masuk ikut muncul bersama pengeluaran di BCA.
+      expect((await repository.list(RANI, { accountId: bca.id }, firstPage)).items).toHaveLength(2);
+      // Ringkasan hanya menghitung pengeluaran Gojek, bukan transfer.
+      const totals = await repository.summarize(RANI, { from: new Date("2026-11-01T00:00:00+07:00"), to: new Date("2026-11-30T23:59:59+07:00") });
+      expect(totals).toMatchObject({ totalIncome: 0, totalExpense: 64_000, transactionCount: 1 });
+    });
+
+    it("CHECK constraint di database menolak transfer berkategori dan transfer ke akun yang sama", async () => {
+      const bca = await accountRepository.create(RANI, { name: "BCA", kind: "bank", openingBalance: 0 });
+      const gopay = await accountRepository.create(RANI, { name: "GoPay", kind: "ewallet", openingBalance: 0 });
+      const transfer = { ...gojek, type: "transfer" as const, categoryId: null, accountId: bca.id, toAccountId: gopay.id };
+
+      // Repository dipanggil langsung (tanpa use case), jadi yang menolak di sini adalah Postgres.
+      await expect(repository.create(RANI, { ...transfer, categoryId: "cat_expense_lainnya" })).rejects.toThrow();
+      await expect(repository.create(RANI, { ...transfer, toAccountId: bca.id })).rejects.toThrow();
+      await expect(repository.create(RANI, { ...gojek, toAccountId: gopay.id })).rejects.toThrow();
+      await expect(repository.create(RANI, transfer)).resolves.toMatchObject({ type: "transfer" });
     });
 
     it("akun yang masih dipakai transaksi tidak bisa dihapus, tapi menghapus user ikut menghapus akun dan transaksinya", async () => {

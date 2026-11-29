@@ -18,6 +18,7 @@ import { GetSummary } from "./get-summary.ts";
 import { GetTransaction } from "./get-transaction.ts";
 import { ListTransactions } from "./list-transactions.ts";
 import { UpdateTransaction } from "./update-transaction.ts";
+import { BulkUpdateTransactions } from "./bulk-transactions.ts";
 
 const fixedClock: Clock = { now: () => new Date("2026-11-14T10:00:00+07:00") };
 const RANI = "usr_rani";
@@ -47,6 +48,7 @@ describe("transaction use cases", () => {
     amount: 85_000,
     categoryId: "cat_expense_makanan",
     accountId: "acc_rani",
+    toAccountId: null,
     note: "Makan siang tim",
     occurredAt: new Date("2026-11-06T12:00:00+07:00"),
   };
@@ -82,7 +84,7 @@ describe("transaction use cases", () => {
   it("ListTransactions mengurutkan dari tanggal terbaru dan memfilter type", async () => {
     await create.execute(RANI, { ...makanSiang, occurredAt: new Date("2026-11-02T09:00:00+07:00") });
     await create.execute(RANI, { ...makanSiang, occurredAt: new Date("2026-11-09T09:00:00+07:00") });
-    await create.execute(RANI, { type: "income", amount: 12_500_000, categoryId: "cat_income_gaji", accountId: "acc_rani", note: null, occurredAt: new Date("2026-11-01T09:00:00+07:00") });
+    await create.execute(RANI, { type: "income", amount: 12_500_000, categoryId: "cat_income_gaji", accountId: "acc_rani", toAccountId: null, note: null, occurredAt: new Date("2026-11-01T09:00:00+07:00") });
 
     const expenses = await new ListTransactions(repository).execute(RANI, { type: "expense" });
     expect(expenses.items.map((t) => t.occurredAt.getDate())).toEqual([9, 2]);
@@ -147,8 +149,8 @@ describe("transaction use cases", () => {
 
   describe("GetSummary", () => {
     const november = { from: new Date("2026-11-01T00:00:00+07:00"), to: new Date("2026-11-30T23:59:59.999+07:00") };
-    const gaji = { type: "income" as const, amount: 12_500_000, categoryId: "cat_income_gaji", accountId: "acc_rani", note: null, occurredAt: new Date("2026-11-01T09:00:00+07:00") };
-    const kos = { type: "expense" as const, amount: 1_850_000, categoryId: "cat_expense_tagihan", accountId: "acc_rani", note: "Cicilan kos", occurredAt: new Date("2026-11-02T09:00:00+07:00") };
+    const gaji = { type: "income" as const, amount: 12_500_000, categoryId: "cat_income_gaji", accountId: "acc_rani", toAccountId: null, note: null, occurredAt: new Date("2026-11-01T09:00:00+07:00") };
+    const kos = { type: "expense" as const, amount: 1_850_000, categoryId: "cat_expense_tagihan", accountId: "acc_rani", toAccountId: null, note: "Cicilan kos", occurredAt: new Date("2026-11-02T09:00:00+07:00") };
 
     it("menjumlahkan pemasukan, pengeluaran, arus kas, dan pengeluaran per kategori", async () => {
       await create.execute(RANI, gaji);
@@ -266,6 +268,75 @@ describe("transaction use cases", () => {
       await new CreateAccount(accounts).execute(RANI, { name: "Tunai", kind: "cash", openingBalance: 0 });
       const page = await new ListAccounts(accounts).execute(RANI);
       expect(page.items.map((a) => a.name)).toEqual(["BCA", "Tunai"]);
+    });
+  });
+
+  describe("transfer", () => {
+    // Rani punya BCA (saldo awal Rp 2.000.000, dari beforeEach) dan GoPay (saldo awal 0).
+    async function setupTransfer() {
+      const gopay = await new CreateAccount(accounts).execute(RANI, { name: "GoPay", kind: "ewallet", openingBalance: 0 });
+      const topUp = await create.execute(RANI, {
+        type: "transfer",
+        amount: 500_000,
+        categoryId: null,
+        accountId: "acc_rani",
+        toAccountId: gopay.id,
+        note: "Top up GoPay",
+        occurredAt: new Date("2026-11-10T09:00:00+07:00"),
+      });
+      const balanceOf = async (id: string) => (await new ListAccounts(accounts).execute(RANI)).items.find((a) => a.id === id)?.balance;
+      return { gopay, topUp, balanceOf };
+    }
+
+    it("mengurangi saldo akun asal dan menambah saldo akun tujuan, total saldo tetap", async () => {
+      const { gopay, topUp, balanceOf } = await setupTransfer();
+
+      expect(topUp).toMatchObject({ type: "transfer", category: null, account: "BCA", toAccountId: gopay.id, toAccount: "GoPay" });
+      expect(await balanceOf("acc_rani")).toBe(1_500_000);
+      expect(await balanceOf(gopay.id)).toBe(500_000);
+    });
+
+    it("tidak dihitung di ringkasan, tapi tetap muncul di daftar dan di filter kedua akunnya", async () => {
+      const { gopay, topUp } = await setupTransfer();
+      await create.execute(RANI, makanSiang);
+      const list = new ListTransactions(repository);
+
+      const summary = await new GetSummary(repository).execute(RANI, {
+        from: new Date("2026-11-01T00:00:00+07:00"),
+        to: new Date("2026-11-30T23:59:59+07:00"),
+      });
+      expect(summary).toMatchObject({ totalIncome: 0, totalExpense: 85_000, transactionCount: 1, incomeCount: 0, expenseCount: 1 });
+      expect((await list.execute(RANI, {}, { limit: 20 })).items).toHaveLength(2);
+      expect((await list.execute(RANI, { accountId: gopay.id }, { limit: 20 })).items.map((t) => t.id)).toEqual([topUp.id]);
+      expect((await list.execute(RANI, { type: "transfer" }, { limit: 20 })).items.map((t) => t.id)).toEqual([topUp.id]);
+    });
+
+    it("menolak akun tujuan yang tidak ada atau milik user lain di field to_account_id", async () => {
+      const transfer = { type: "transfer" as const, amount: 1_000, categoryId: null, accountId: "acc_rani", note: null, occurredAt: makanSiang.occurredAt };
+      await expect(create.execute(RANI, { ...transfer, toAccountId: "acc_budi" })).rejects.toThrow(expect.objectContaining({ field: "to_account_id", message: "Akun tidak ditemukan" }));
+      await expect(create.execute(RANI, { ...transfer, toAccountId: "acc_tidak_ada" })).rejects.toThrow("Akun tidak ditemukan");
+    });
+
+    it("PATCH bisa mengubah transfer menjadi pengeluaran kalau to_account_id dikosongkan bersamaan", async () => {
+      const { gopay, topUp, balanceOf } = await setupTransfer();
+
+      await expect(update.execute(RANI, topUp.id, { type: "expense", categoryId: "cat_expense_belanja" })).rejects.toThrow("Akun tujuan hanya untuk transfer");
+      const changed = await update.execute(RANI, topUp.id, { type: "expense", categoryId: "cat_expense_belanja", toAccountId: null });
+
+      expect(changed).toMatchObject({ type: "expense", category: "Belanja", toAccountId: null });
+      expect(await balanceOf("acc_rani")).toBe(1_500_000);
+      expect(await balanceOf(gopay.id)).toBe(0);
+    });
+
+    it("bulk-update menolak kalau ada transfer di antara transaksi yang dipilih", async () => {
+      const { topUp } = await setupTransfer();
+      const makan = await create.execute(RANI, makanSiang);
+      const bulk = new BulkUpdateTransactions(repository, categories, accounts);
+
+      await expect(bulk.execute(RANI, [makan.id, topUp.id], { categoryId: "cat_expense_belanja" })).rejects.toThrow(
+        expect.objectContaining({ field: "ids", message: "Transfer tidak bisa diubah lewat aksi massal. Ubah satu per satu, ya." }),
+      );
+      expect((await repository.findById(RANI, makan.id))?.categoryId).toBe("cat_expense_makanan");
     });
   });
 

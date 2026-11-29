@@ -10,6 +10,7 @@ const valid: NewTransaction = {
   amount: 64_000,
   categoryId: "cat_expense_transportasi",
   accountId: "acc_bca",
+  toAccountId: null,
   note: "Gojek ke kantor",
   occurredAt: new Date("2026-11-14T08:00:00+07:00"),
 };
@@ -33,6 +34,26 @@ describe("assertValidTransaction", () => {
     } catch (error) {
       expect((error as ValidationError).field).toBe(field);
     }
+  });
+});
+
+describe("bentuk transaksi per jenis (API-CONTRACT.md 4.12)", () => {
+  const transfer: NewTransaction = { ...valid, type: "transfer", categoryId: null, accountId: "acc_mandiri", toAccountId: "acc_bca" };
+
+  it("menerima transfer dengan akun asal dan akun tujuan yang berbeda, tanpa kategori", () => {
+    expect(() => assertValidTransaction(transfer, now)).not.toThrow();
+  });
+
+  it.each([
+    ["transfer dengan kategori", { ...transfer, categoryId: "cat_expense_lainnya" }, "category_id", "Transfer tidak memakai kategori"],
+    ["transfer tanpa akun asal", { ...transfer, accountId: null }, "account_id", "Akun wajib diisi"],
+    ["transfer tanpa akun tujuan", { ...transfer, toAccountId: null }, "to_account_id", "Pilih akun tujuan"],
+    ["transfer ke akun yang sama", { ...transfer, toAccountId: "acc_mandiri" }, "to_account_id", "Akun tujuan harus berbeda dari akun asal"],
+    ["pengeluaran dengan akun tujuan", { ...valid, toAccountId: "acc_bca" }, "to_account_id", "Akun tujuan hanya untuk transfer"],
+    ["pengeluaran tanpa kategori", { ...valid, categoryId: null }, "category_id", "Kategori wajib diisi"],
+  ])("menolak %s", (_label, input, field, message) => {
+    expect(() => assertValidTransaction(input, now)).toThrow(message);
+    expect(() => assertValidTransaction(input, now)).toThrow(expect.objectContaining({ field }));
   });
 });
 

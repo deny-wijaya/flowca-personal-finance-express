@@ -1,8 +1,14 @@
 import { randomUUID } from "node:crypto";
 import { toPage, type PageRequest } from "../../../shared/domain/pagination.ts";
-import { CategoryAlreadyExistsError, DEFAULT_CATEGORIES, defaultCategoryCreatedAt, type Category, type NewCategory } from "../domain/category.ts";
+import {
+  CategoryAlreadyExistsError,
+  DEFAULT_CATEGORIES,
+  defaultCategoryCreatedAt,
+  type Category,
+  type CategoryType,
+  type NewCategory,
+} from "../domain/category.ts";
 import type { CategoryCursor, CategoryPage, CategoryRepository } from "../domain/category-repository.ts";
-import type { TransactionType } from "../domain/transaction.ts";
 
 /** Kategori di memori untuk test. Langsung berisi kategori bawaan, sama dengan isi migration 0004. */
 export class InMemoryCategoryRepository implements CategoryRepository {
@@ -14,7 +20,7 @@ export class InMemoryCategoryRepository implements CategoryRepository {
     });
   }
 
-  async list(userId: string, filter: { type?: TransactionType }, page: PageRequest<CategoryCursor>): Promise<CategoryPage> {
+  async list(userId: string, filter: { type?: CategoryType }, page: PageRequest<CategoryCursor>): Promise<CategoryPage> {
     const after = page.after;
     const rows = [...this.#rows.values()]
       .filter((category) => isVisible(category, userId) && (!filter.type || category.type === filter.type))

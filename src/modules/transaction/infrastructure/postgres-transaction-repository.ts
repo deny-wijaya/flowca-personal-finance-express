@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { and, asc, count, desc, eq, gte, ilike, inArray, lte, or, sql } from "drizzle-orm";
+import { alias } from "drizzle-orm/pg-core";
 import type { Database } from "../../../shared/database/database.ts";
 import { toPage, type PageRequest } from "../../../shared/domain/pagination.ts";
 import type { NewTransaction, Transaction } from "../domain/transaction.ts";
@@ -15,9 +16,15 @@ import type {
 import { accounts, categories, transactions } from "./transaction.table.ts";
 
 /**
+ * Tabel accounts dipakai dua kali dalam satu query: sekali untuk akun asal (account_id) dan sekali untuk
+ * akun tujuan transfer (to_account_id). Alias memberi nama lain ("to_accounts") supaya keduanya bisa dibedakan.
+ */
+const toAccounts = alias(accounts, "to_accounts");
+
+/**
  * Kolom yang dibaca untuk satu Transaction. Nama kategori dan nama akun diambil lewat JOIN, karena
- * tabel transactions hanya menyimpan category_id dan account_id. Akun memakai LEFT JOIN, karena
- * transaksi lama boleh tanpa akun (account_id NULL), dan INNER JOIN akan membuang baris itu.
+ * tabel transactions hanya menyimpan id-nya. Semuanya LEFT JOIN: transfer tidak punya kategori, transaksi
+ * lama boleh tanpa akun, dan hanya transfer yang punya akun tujuan. INNER JOIN akan membuang baris-baris itu.
  */
 const transactionColumns = {
   id: transactions.id,
@@ -28,6 +35,8 @@ const transactionColumns = {
   category: categories.name,
   accountId: transactions.accountId,
   account: accounts.name,
+  toAccountId: transactions.toAccountId,
+  toAccount: toAccounts.name,
   note: transactions.note,
   occurredAt: transactions.occurredAt,
   createdAt: transactions.createdAt,
@@ -60,8 +69,9 @@ export class PostgresTransactionRepository implements TransactionRepository {
     const rows = await this.#db
       .select(transactionColumns)
       .from(transactions)
-      .innerJoin(categories, eq(categories.id, transactions.categoryId))
+      .leftJoin(categories, eq(categories.id, transactions.categoryId))
       .leftJoin(accounts, eq(accounts.id, transactions.accountId))
+      .leftJoin(toAccounts, eq(toAccounts.id, transactions.toAccountId))
       .where(
         and(
           eq(transactions.userId, userId),
@@ -69,7 +79,9 @@ export class PostgresTransactionRepository implements TransactionRepository {
           filter.to ? lte(transactions.occurredAt, filter.to) : undefined,
           filter.type ? eq(transactions.type, filter.type) : undefined,
           filter.categoryId ? eq(transactions.categoryId, filter.categoryId) : undefined,
-          filter.accountId ? eq(transactions.accountId, filter.accountId) : undefined,
+          // Transfer ikut cocok kalau akun ini akun asal ATAU akun tujuannya.
+          filter.accountId ? or(eq(transactions.accountId, filter.accountId), eq(transactions.toAccountId, filter.accountId)) : undefined,
+          // Untuk transfer, categories.name bernilai NULL (LEFT JOIN), dan NULL ILIKE apa pun tidak pernah benar.
           pattern ? or(ilike(transactions.note, pattern), ilike(categories.name, pattern)) : undefined,
           // Keyset pagination: ambil baris yang urutannya tepat sesudah transaksi terakhir di halaman
           // sebelumnya. Perbandingan baris (a, b) < (x, y) artinya a < x, atau a = x dan b < y.
@@ -92,8 +104,9 @@ export class PostgresTransactionRepository implements TransactionRepository {
     const [row] = await this.#db
       .select(transactionColumns)
       .from(transactions)
-      .innerJoin(categories, eq(categories.id, transactions.categoryId))
+      .leftJoin(categories, eq(categories.id, transactions.categoryId))
       .leftJoin(accounts, eq(accounts.id, transactions.accountId))
+      .leftJoin(toAccounts, eq(toAccounts.id, transactions.toAccountId))
       .where(and(eq(transactions.id, id), eq(transactions.userId, userId)));
     return row ?? null;
   }
@@ -132,8 +145,9 @@ export class PostgresTransactionRepository implements TransactionRepository {
     return this.#db
       .select(transactionColumns)
       .from(transactions)
-      .innerJoin(categories, eq(categories.id, transactions.categoryId))
+      .leftJoin(categories, eq(categories.id, transactions.categoryId))
       .leftJoin(accounts, eq(accounts.id, transactions.accountId))
+      .leftJoin(toAccounts, eq(toAccounts.id, transactions.toAccountId))
       .where(and(eq(transactions.userId, userId), inArray(transactions.id, ids)));
   }
 
@@ -179,6 +193,9 @@ export class PostgresTransactionRepository implements TransactionRepository {
       eq(transactions.userId, userId),
       gte(transactions.occurredAt, range.from),
       lte(transactions.occurredAt, range.to),
+      // Transfer hanya memindahkan uang antar akun, jadi tidak dihitung sebagai pemasukan, pengeluaran,
+      // maupun jumlah transaksi (API-CONTRACT.md bagian 4.5).
+      inArray(transactions.type, ["income", "expense"]),
     );
     // SUM dari kolom bigint menghasilkan tipe numeric, yang dikirim driver pg sebagai string.
     // mapWith(Number) mengubahnya kembali menjadi number. coalesce mengganti NULL (tidak ada baris) dengan 0.

@@ -2,11 +2,11 @@ import { z } from "zod";
 import { cursorQuery, encodeCursor, limitQuery } from "../../../shared/http/pagination.ts";
 import type { Category } from "../domain/category.ts";
 import type { CategoryCursor } from "../domain/category-repository.ts";
-import { TRANSACTION_TYPES } from "../domain/transaction.ts";
+import { CATEGORY_TYPES } from "../domain/category.ts";
 
 /** Schema request dan response kategori sesuai API-CONTRACT.md bagian 4.6. */
 
-const typeSchema = z.enum(TRANSACTION_TYPES, { message: "Jenis harus income atau expense" });
+const typeSchema = z.enum(CATEGORY_TYPES, { message: "Jenis harus income atau expense" });
 
 /** Isi cursor kategori sebelum di-encode: `c` = created_at, `i` = id. */
 function categoryCursorShape() {
