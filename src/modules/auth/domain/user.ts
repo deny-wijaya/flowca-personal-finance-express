@@ -22,10 +22,24 @@ export type User = {
   createdAt: Date;
   /** Waktu menyetujui Syarat Layanan saat Daftar. null untuk user lama yang mendaftar sebelum ini dicatat. */
   termsAcceptedAt: Date | null;
+  /** Waktu password terakhir diganti lewat reset password. null kalau belum pernah diganti. */
+  passwordChangedAt: Date | null;
 };
 
 /** Data yang disimpan repository saat register. Id dan createdAt diisi oleh repository. */
 export type NewUser = Pick<User, "name" | "email" | "passwordHash"> & { termsAcceptedAt: Date };
+
+/**
+ * True kalau token login dibuat sebelum password terakhir diganti, jadi sesinya harus dianggap habis.
+ * `iat` di JWT hanya berpresisi detik, jadi waktu ganti password juga dibulatkan ke bawah ke detik.
+ * Dengan begitu login dengan password baru di detik yang sama dengan reset tetap diterima.
+ */
+export function isSessionRevoked(user: Pick<User, "passwordChangedAt">, tokenIssuedAt: Date): boolean {
+  if (!user.passwordChangedAt) return false;
+  const changedAtSecond = Math.floor(user.passwordChangedAt.getTime() / 1000);
+  const issuedAtSecond = Math.floor(tokenIssuedAt.getTime() / 1000);
+  return issuedAtSecond < changedAtSecond;
+}
 
 /** Data mentah dari form Daftar. */
 export type Registration = { name: string; email: string; password: string };

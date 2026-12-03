@@ -11,9 +11,18 @@ describe("JoseTokenVerifier", () => {
   const issuer = new JoseTokenIssuer({ secret, expiresIn: 86_400 });
   const verifier = new JoseTokenVerifier({ secret });
 
-  it("token dari JoseTokenIssuer menghasilkan userId pemiliknya", async () => {
+  it("token dari JoseTokenIssuer menghasilkan userId pemiliknya dan waktu token dibuat", async () => {
+    const before = Math.floor(Date.now() / 1000) * 1000;
     const { token } = await issuer.issue("usr_1");
-    expect(await verifier.verify(token)).toEqual({ userId: "usr_1" });
+    const verified = await verifier.verify(token);
+    expect(verified.userId).toBe("usr_1");
+    expect(verified.issuedAt.getTime()).toBeGreaterThanOrEqual(before);
+    expect(verified.issuedAt.getTime()).toBeLessThanOrEqual(Date.now());
+  });
+
+  it("menolak token tanpa iat", async () => {
+    const withoutIat = await new SignJWT().setProtectedHeader({ alg: "HS256" }).setSubject("usr_1").setExpirationTime("1h").sign(key);
+    await expect(verifier.verify(withoutIat)).rejects.toThrow(UnauthorizedError);
   });
 
   it("menolak token yang ditandatangani dengan secret lain", async () => {

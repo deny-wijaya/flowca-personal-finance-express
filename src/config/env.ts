@@ -28,6 +28,12 @@ const envSchema = z.object({
   // Alamat yang boleh mengirim header X-Forwarded-For (IP asli user dari server Next).
   // "loopback" = hanya dari mesin yang sama (127.0.0.1 / ::1). Lihat pengaturan "trust proxy" Express.
   TRUST_PROXY: z.string().min(1).default("loopback"),
+  // Alamat frontend. Dipakai untuk link "buat password baru" di email reset password.
+  APP_URL: z.url("APP_URL harus berupa URL, contoh: http://localhost:3200").default("http://localhost:3200"),
+  // Server SMTP untuk mengirim email. Di lokal: Mailpit dari compose.yaml, inbox-nya di http://localhost:8025.
+  SMTP_URL: z.string().regex(/^smtps?:\/\//, "SMTP_URL harus diawali smtp:// atau smtps://").default("smtp://localhost:1025"),
+  // Nama dan alamat pengirim email.
+  MAIL_FROM: z.string().min(1).default("Flowca <no-reply@flowca.local>"),
 });
 
 export type Env = z.infer<typeof envSchema>;

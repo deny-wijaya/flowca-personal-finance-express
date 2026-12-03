@@ -12,12 +12,15 @@ export class DomainError extends Error {
   }
 }
 
-/** Data tidak memenuhi aturan bisnis, misalnya nominal 0 atau tanggal di masa depan. */
+/**
+ * Data tidak memenuhi aturan bisnis, misalnya nominal 0 atau tanggal di masa depan (HTTP 400).
+ * `code` bisa diganti untuk kasus 400 yang perlu dikenali frontend, misalnya INVALID_RESET_TOKEN.
+ */
 export class ValidationError extends DomainError {
   readonly field: string | undefined;
 
-  constructor(message: string, field?: string) {
-    super(message, "VALIDATION_ERROR");
+  constructor(message: string, field?: string, code = "VALIDATION_ERROR") {
+    super(message, code);
     this.name = "ValidationError";
     this.field = field;
   }

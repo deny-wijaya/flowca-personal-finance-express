@@ -1,3 +1,7 @@
+import { AuthenticateToken } from "../modules/auth/application/authenticate-token.ts";
+import { RequestPasswordReset, ResetPassword, VerifyResetToken } from "../modules/auth/application/password-reset.ts";
+import type { Mailer } from "../modules/auth/domain/mailer.ts";
+import type { PasswordResetTokenRepository } from "../modules/auth/domain/password-reset-token-repository.ts";
 import { GetCurrentUser } from "../modules/auth/application/get-current-user.ts";
 import { LoginUser } from "../modules/auth/application/login-user.ts";
 import { RegisterUser } from "../modules/auth/application/register-user.ts";
@@ -9,7 +13,9 @@ import type { UserRepository } from "../modules/auth/domain/user-repository.ts";
 import { Argon2PasswordHasher } from "../modules/auth/infrastructure/argon2-password-hasher.ts";
 import { JoseTokenIssuer } from "../modules/auth/infrastructure/jose-token-issuer.ts";
 import { JoseTokenVerifier } from "../modules/auth/infrastructure/jose-token-verifier.ts";
+import { PostgresPasswordResetTokenRepository } from "../modules/auth/infrastructure/postgres-password-reset-token-repository.ts";
 import { PostgresUserRepository } from "../modules/auth/infrastructure/postgres-user-repository.ts";
+import { SmtpMailer } from "../modules/auth/infrastructure/smtp-mailer.ts";
 import { createAuthController } from "../modules/auth/presentation/auth.controller.ts";
 import { systemClock, type Clock } from "../modules/transaction/application/clock.ts";
 import { BulkDeleteTransactions, BulkUpdateTransactions } from "../modules/transaction/application/bulk-transactions.ts";
@@ -56,6 +62,7 @@ export type ContainerOverrides = {
   accountRepository?: AccountRepository;
   budgetRepository?: BudgetRepository;
   userRepository?: UserRepository;
+  passwordResetTokenRepository?: PasswordResetTokenRepository;
   passwordHasher?: PasswordHasher;
   /** Wajib diisi kalau `tokenIssuer` atau `tokenVerifier` tidak diberikan. */
   jwtSecret?: string;
@@ -64,6 +71,16 @@ export type ContainerOverrides = {
   tokenIssuer?: TokenIssuer;
   tokenVerifier?: TokenVerifier;
   clock?: Clock;
+  /** Pengirim email. Kalau tidak diberikan, dibuat SmtpMailer dari `smtpUrl`. */
+  mailer?: Mailer;
+  /** Wajib diisi kalau `mailer` tidak diberikan, contohnya smtp://localhost:1025 (Mailpit). */
+  smtpUrl?: string;
+  /** Pengirim email, contohnya "Flowca <no-reply@flowca.local>". */
+  mailFrom?: string;
+  /** Dipanggil saat email gagal dikirim. main.ts mengisinya dengan logger. */
+  onMailError?: (error: unknown) => void;
+  /** Alamat frontend untuk link di email reset password. Bawaannya http://localhost:3200. */
+  appUrl?: string;
 };
 
 export function createContainer(overrides: ContainerOverrides = {}) {
@@ -73,7 +90,8 @@ export function createContainer(overrides: ContainerOverrides = {}) {
     !overrides.categoryRepository ||
     !overrides.accountRepository ||
     !overrides.budgetRepository ||
-    !overrides.userRepository;
+    !overrides.userRepository ||
+    !overrides.passwordResetTokenRepository;
   const database = needsDatabase ? openDatabase(overrides.databaseUrl, overrides.onDatabaseError) : undefined;
   const transactionRepository =
     overrides.transactionRepository ?? new PostgresTransactionRepository(database!.db);
@@ -81,7 +99,11 @@ export function createContainer(overrides: ContainerOverrides = {}) {
   const accountRepository = overrides.accountRepository ?? new PostgresAccountRepository(database!.db);
   const budgetRepository = overrides.budgetRepository ?? new PostgresBudgetRepository(database!.db);
   const userRepository = overrides.userRepository ?? new PostgresUserRepository(database!.db);
+  const passwordResetTokenRepository =
+    overrides.passwordResetTokenRepository ?? new PostgresPasswordResetTokenRepository(database!.db);
   const passwordHasher = overrides.passwordHasher ?? new Argon2PasswordHasher();
+  const mailer = overrides.mailer ?? createMailer(overrides);
+  const appUrl = overrides.appUrl ?? "http://localhost:3200";
   const tokenIssuer = overrides.tokenIssuer ?? createTokenIssuer(overrides);
   const tokenVerifier = overrides.tokenVerifier ?? new JoseTokenVerifier({ secret: requireJwtSecret(overrides) });
 
@@ -117,17 +139,30 @@ export function createContainer(overrides: ContainerOverrides = {}) {
     loginUser: new LoginUser(userRepository, passwordHasher, tokenIssuer),
     getCurrentUser: new GetCurrentUser(userRepository),
     updateProfile: new UpdateProfile(userRepository),
+    requestPasswordReset: new RequestPasswordReset(userRepository, passwordResetTokenRepository, mailer, clock, appUrl),
+    verifyResetToken: new VerifyResetToken(userRepository, passwordResetTokenRepository, clock),
+    resetPassword: new ResetPassword(userRepository, passwordResetTokenRepository, passwordHasher, clock),
   });
+  const authenticateToken = new AuthenticateToken(tokenVerifier, userRepository);
 
   // Satu pool dipakai bersama oleh semua repository Postgres, dan ditutup sekali saat shutdown.
   const close = database ? database.close : async () => {};
 
-  // tokenVerifier dipakai app.ts untuk membuat middleware requireAuth.
-  return { transactionController, categoryController, accountController, budgetController, authController, tokenVerifier, close };
+  // authenticateToken dipakai app.ts untuk membuat middleware requireAuth.
+  return { transactionController, categoryController, accountController, budgetController, authController, authenticateToken, close };
 }
 
 function createTokenIssuer(overrides: ContainerOverrides): TokenIssuer {
   return new JoseTokenIssuer({ secret: requireJwtSecret(overrides), expiresIn: overrides.jwtExpiresIn ?? 86_400 });
+}
+
+function createMailer({ smtpUrl, mailFrom, onMailError }: ContainerOverrides): Mailer {
+  if (!smtpUrl) throw new Error("createContainer butuh smtpUrl kalau mailer tidak diberikan");
+  return new SmtpMailer({
+    url: smtpUrl,
+    from: mailFrom ?? "Flowca <no-reply@flowca.local>",
+    onError: onMailError ?? ((error) => console.error("Email gagal dikirim", error)),
+  });
 }
 
 function requireJwtSecret({ jwtSecret }: ContainerOverrides): string {

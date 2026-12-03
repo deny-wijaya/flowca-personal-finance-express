@@ -57,6 +57,7 @@ Kita memakai cursor, bukan offset (`page=2`), karena data transaksi terus bertam
 |---|---|---|
 | 400 | `VALIDATION_ERROR` | Bentuk request salah (field kurang, tipe salah) atau melanggar aturan bisnis |
 | 400 | `INVALID_JSON` | Body bukan JSON yang valid |
+| 400 | `INVALID_RESET_TOKEN` | Token reset password tidak ada, sudah kedaluwarsa, atau sudah dipakai (lihat 4.13) |
 | 401 | `INVALID_CREDENTIALS` | Login dengan email yang tidak terdaftar atau password yang salah (Fase 2) |
 | 401 | `UNAUTHORIZED` | Token tidak ada atau tidak valid (Fase 2) |
 | 404 | `NOT_FOUND` | Data dengan id tersebut tidak ada |
@@ -93,8 +94,11 @@ Kita memakai cursor, bukan offset (`page=2`), karena data transaksi terus bertam
 | `POST` | `/auth/login` | Tidak | `{ email, password }` | `{ access_token, expires_in }` (lihat 4.2) |
 | `GET` | `/auth/me` | Wajib | - | `UserDto` (lihat 4.3) |
 | `PATCH` | `/auth/me` | Wajib | `{ name }` (lihat 4.3) | `UserDto` |
+| `POST` | `/auth/password-reset/request` | Tidak | `{ email }` (lihat 4.13) | Kosong, status `202` |
+| `POST` | `/auth/password-reset/verify` | Tidak | `{ token }` (lihat 4.13) | `{ email }` |
+| `POST` | `/auth/password-reset/confirm` | Tidak | `{ token, password }` (lihat 4.13) | Kosong, status `204` |
 
-**Endpoint yang wajib login** harus membawa header `Authorization: Bearer <access_token>`, dengan token dari `POST /auth/login`. Kalau header tidak ada, token-nya rusak, tanda tangannya tidak cocok, atau sudah kedaluwarsa, API membalas `401 UNAUTHORIZED`:
+**Endpoint yang wajib login** harus membawa header `Authorization: Bearer <access_token>`, dengan token dari `POST /auth/login`. Kalau header tidak ada, token-nya rusak, tanda tangannya tidak cocok, sudah kedaluwarsa, atau dibuat sebelum password terakhir diganti (lihat 4.13), API membalas `401 UNAUTHORIZED`:
 
 ```json
 { "error": { "code": "UNAUTHORIZED", "message": "Sesi kamu sudah habis. Silakan masuk lagi." } }
@@ -667,3 +671,68 @@ Semua kesalahan dibalas `400 VALIDATION_ERROR`:
 Pada `PATCH`, aturan ini dicek terhadap gabungan data lama dan perubahan, sama seperti bagian 4.7. Untuk mengubah transfer menjadi pengeluaran, kirim `type`, `category_id`, dan `to_account_id: null` sekaligus. Untuk mengubah pengeluaran menjadi transfer, kirim `type`, `to_account_id`, dan `category_id: null` sekaligus.
 
 Transfer tidak mengubah total saldo semua akun, karena yang berkurang di akun asal sama dengan yang bertambah di akun tujuan. Transfer juga tidak dihitung di `GET /summary` (bagian 4.5).
+
+### 4.13 Lupa dan reset password (`/auth/password-reset/*`)
+
+Dipakai oleh layar **Lupa password** (`/forgot-password`, dibuka dari link "Lupa password?" di layar Login) dan layar **Reset password** (`/reset-password?token=...`, dibuka dari link di email). Ketiga endpoint ini tidak butuh login, karena pengguna yang lupa password memang tidak bisa login.
+
+Alurnya ada tiga langkah:
+
+1. Pengguna mengisi email lalu menekan **Kirim link reset** (atau **Kirim ulang email**). Frontend memanggil `request`, dan backend mengirim email berisi link reset.
+2. Pengguna membuka link dari email. Frontend memanggil `verify` untuk memastikan link masih berlaku dan menampilkan email pemiliknya di form.
+3. Pengguna mengisi password baru lalu menekan **Simpan password**. Frontend memanggil `confirm`, lalu pengguna login dengan password baru.
+
+**Token reset**
+
+- Token dibuat acak (32 byte, ditulis base64url) dan hanya dikirim lewat email. Database hanya menyimpan hash SHA-256 token itu, jadi orang yang bisa membaca database tetap tidak bisa memakai token yang tersimpan.
+- Token berlaku **30 menit** sejak dibuat dan hanya bisa dipakai **sekali**.
+- Saat pengguna meminta link baru, semua token lama miliknya tidak berlaku lagi. Hanya link di email terakhir yang bisa dipakai.
+- Link di email berbentuk `${APP_URL}/reset-password?token=<token>`. `APP_URL` adalah env backend berisi alamat frontend (di lokal `http://localhost:3200`).
+
+**`POST /auth/password-reset/request`**
+
+```json
+{ "email": "rani@email.com" }
+```
+
+- `email` wajib dan formatnya harus valid. Kalau tidak, dibalas `400 VALIDATION_ERROR` dengan pesan di `details.fieldErrors.email`. Email dinormalisasi sama seperti login.
+- Kalau bentuknya benar, response **selalu** `202` tanpa body, baik email itu terdaftar maupun tidak. Email reset hanya benar-benar dikirim kalau emailnya terdaftar. Dengan begitu penyerang tidak bisa memakai endpoint ini untuk mengetahui email mana yang terdaftar, sama seperti alasan di bagian 4.2.
+- Kalau email yang sama sudah meminta link kurang dari 30 detik yang lalu, backend tetap membalas `202` tapi tidak mengirim email lagi. Angka 30 detik ini sama dengan jeda tombol **Kirim ulang email** di frontend.
+- Endpoint ini dibatasi **5 request per 15 menit per alamat IP**, dihitung untuk semua request (bukan hanya yang gagal). Lebih dari itu dibalas `429 TOO_MANY_REQUESTS` dengan pesan "Terlalu banyak permintaan reset password. Coba lagi nanti." IP pengguna dikirim lewat `X-Forwarded-For` seperti di bagian 4.2.
+
+**`POST /auth/password-reset/verify`**
+
+```json
+{ "token": "q3Vh0m1x9yZ..." }
+```
+
+Token dikirim di body, bukan di URL, supaya tidak tercatat di log request backend. Kalau token masih berlaku, dibalas `200`:
+
+```json
+{ "data": { "email": "rani@email.com" } }
+```
+
+Endpoint ini hanya memeriksa, jadi tokennya belum terpakai. Kalau token kosong, tidak dikenal, sudah kedaluwarsa, sudah dipakai, atau sudah digantikan token yang lebih baru, dibalas:
+
+```json
+{
+  "error": {
+    "code": "INVALID_RESET_TOKEN",
+    "message": "Link reset sudah kedaluwarsa atau sudah dipakai. Minta link baru, ya."
+  }
+}
+```
+
+Status-nya `400`. Frontend menampilkan tampilan "link kedaluwarsa" di layar Reset password setiap kali menerima `code` ini.
+
+**`POST /auth/password-reset/confirm`**
+
+```json
+{ "token": "q3Vh0m1x9yZ...", "password": "rahasiaBaru123" }
+```
+
+- `password` memakai aturan yang sama dengan register (bagian 4.1). Kalau melanggar, dibalas `400 VALIDATION_ERROR` dengan pesan di `details.fieldErrors.password`, dan tokennya belum terpakai sehingga pengguna bisa mencoba lagi.
+- Token yang tidak berlaku dibalas `400 INVALID_RESET_TOKEN`, sama seperti `verify`.
+- Kalau berhasil, password diganti, token ditandai sudah dipakai, dan response-nya `204` tanpa body. Frontend lalu menampilkan "Password berhasil diganti" dan tombol ke layar Login. Pengguna tidak otomatis login.
+
+**Sesi lama dikeluarkan.** Saat password diganti, backend mencatat waktunya di kolom `users.password_changed_at`. Setiap endpoint yang wajib login menolak token yang dibuat (`iat`) sebelum waktu itu dengan `401 UNAUTHORIZED` dan pesan "Sesi kamu sudah habis. Silakan masuk lagi." Jadi kalau ada orang lain yang masih login dengan akun itu di perangkat lain, sesinya langsung berakhir. Pengguna sendiri juga perlu login lagi di semua perangkat, sesuai teks "Semua sesi lama sudah dikeluarkan" di layar Reset password.

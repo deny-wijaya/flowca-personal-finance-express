@@ -17,7 +17,7 @@ export class InMemoryUserRepository implements UserRepository {
   async create(input: NewUser): Promise<User> {
     // Meniru unique constraint di Postgres.
     if (await this.findByEmail(input.email)) throw new EmailAlreadyRegisteredError();
-    const user: User = { ...input, id: `usr_${randomUUID()}`, createdAt: new Date() };
+    const user: User = { ...input, id: `usr_${randomUUID()}`, createdAt: new Date(), passwordChangedAt: null };
     this.#rows.set(user.id, user);
     return user;
   }
@@ -28,5 +28,10 @@ export class InMemoryUserRepository implements UserRepository {
     const updated = { ...user, name };
     this.#rows.set(id, updated);
     return updated;
+  }
+
+  async updatePassword(id: string, passwordHash: string, changedAt: Date): Promise<void> {
+    const user = this.#rows.get(id);
+    if (user) this.#rows.set(id, { ...user, passwordHash, passwordChangedAt: changedAt });
   }
 }

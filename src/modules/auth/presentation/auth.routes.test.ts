@@ -1,3 +1,4 @@
+import { SignJWT } from "jose";
 import { pino } from "pino";
 import request from "supertest";
 import { beforeEach, describe, expect, it } from "vitest";
@@ -8,6 +9,8 @@ import { InMemoryAccountRepository } from "../../transaction/infrastructure/in-m
 import { InMemoryCategoryRepository } from "../../transaction/infrastructure/in-memory-category-repository.ts";
 import { InMemoryTransactionRepository } from "../../transaction/infrastructure/in-memory-transaction-repository.ts";
 import { InMemoryUserRepository } from "../infrastructure/in-memory-user-repository.ts";
+import { InMemoryPasswordResetTokenRepository } from "../infrastructure/in-memory-password-reset-token-repository.ts";
+import { InMemoryMailer } from "../infrastructure/in-memory-mailer.ts";
 
 /**
  * Test HTTP untuk register dan login sesuai docs/API-CONTRACT.md bagian 4.1 dan 4.2.
@@ -20,6 +23,8 @@ function buildApp() {
     accountRepository: new InMemoryAccountRepository(),
     budgetRepository: new InMemoryBudgetRepository(),
     userRepository: new InMemoryUserRepository(),
+    passwordResetTokenRepository: new InMemoryPasswordResetTokenRepository(),
+    mailer: new InMemoryMailer(),
     jwtSecret: "kunci-rahasia-test-yang-panjangnya-lebih-dari-32-karakter",
   });
   return createApp({ container, logger: pino({ level: "silent" }), apiPrefix: "/api/v1", corsOrigins: [] });
@@ -254,6 +259,8 @@ describe("X-Forwarded-For dari alamat yang tidak dipercaya", () => {
       accountRepository: new InMemoryAccountRepository(),
       budgetRepository: new InMemoryBudgetRepository(),
       userRepository: new InMemoryUserRepository(),
+      passwordResetTokenRepository: new InMemoryPasswordResetTokenRepository(),
+      mailer: new InMemoryMailer(),
       jwtSecret: "kunci-rahasia-test-yang-panjangnya-lebih-dari-32-karakter",
     });
     const app = createApp({
@@ -269,5 +276,187 @@ describe("X-Forwarded-For dari alamat yang tidak dipercaya", () => {
       await request(app).post("/api/v1/auth/login").set("X-Forwarded-For", `198.51.100.${i}`).send(wrong).expect(401);
     }
     await request(app).post("/api/v1/auth/login").set("X-Forwarded-For", "198.51.100.99").send(wrong).expect(429);
+  });
+});
+
+const JWT_SECRET = "kunci-rahasia-test-yang-panjangnya-lebih-dari-32-karakter";
+
+/**
+ * Lupa dan reset password (API-CONTRACT.md bagian 4.13). Mailer in-memory menyimpan email yang dikirim,
+ * jadi test bisa mengambil token dari link di dalamnya. Waktu bisa dimajukan lewat `advance`.
+ */
+function buildResetApp() {
+  const mailer = new InMemoryMailer();
+  let offsetMs = 0;
+  const container = createContainer({
+    transactionRepository: new InMemoryTransactionRepository(),
+    categoryRepository: new InMemoryCategoryRepository(),
+    accountRepository: new InMemoryAccountRepository(),
+    budgetRepository: new InMemoryBudgetRepository(),
+    userRepository: new InMemoryUserRepository(),
+    passwordResetTokenRepository: new InMemoryPasswordResetTokenRepository(),
+    mailer,
+    jwtSecret: JWT_SECRET,
+    clock: { now: () => new Date(Date.now() + offsetMs) },
+  });
+  const app = createApp({ container, logger: pino({ level: "silent" }), apiPrefix: "/api/v1", corsOrigins: [] });
+  return {
+    app,
+    mailer,
+    advance: (ms: number) => {
+      offsetMs += ms;
+    },
+  };
+}
+
+
+describe("Lupa dan reset password", () => {
+  let ctx: ReturnType<typeof buildResetApp>;
+  const requestReset = (email = "rani@email.com") => request(ctx.app).post("/api/v1/auth/password-reset/request").send({ email });
+  const verify = (token: string) => request(ctx.app).post("/api/v1/auth/password-reset/verify").send({ token });
+  const confirm = (token: string, password: string) =>
+    request(ctx.app).post("/api/v1/auth/password-reset/confirm").send({ token, password });
+  /** Meminta link reset untuk Rani lalu mengambil token dari email yang terkirim. */
+  async function resetToken(): Promise<string> {
+    await requestReset().expect(202);
+    const token = ctx.mailer.lastResetToken("rani@email.com");
+    if (!token) throw new Error("Email reset tidak terkirim");
+    return token;
+  }
+
+  beforeEach(async () => {
+    ctx = buildResetApp();
+    await request(ctx.app).post("/api/v1/auth/register").send(rani).expect(201);
+  });
+
+  describe("POST /password-reset/request", () => {
+    it("202 tanpa body dan mengirim email berisi link ke layar Reset password", async () => {
+      const res = await requestReset(" Rani@Email.com ").expect(202);
+      expect(res.text).toBe("");
+
+      expect(ctx.mailer.sent).toHaveLength(1);
+      const [email] = ctx.mailer.sent;
+      expect(email?.to).toBe("rani@email.com");
+      expect(email?.text).toMatch(/http:\/\/localhost:3200\/reset-password\?token=[\w-]{43}/);
+    });
+
+    it("email yang tidak terdaftar juga dibalas 202, tapi tidak ada email yang dikirim", async () => {
+      const res = await requestReset("budi@email.com").expect(202);
+      expect(res.text).toBe("");
+      expect(ctx.mailer.sent).toHaveLength(0);
+    });
+
+    it("400 VALIDATION_ERROR kalau format email salah", async () => {
+      const res = await requestReset("rani-email.com").expect(400);
+      expect(res.body.error.details.fieldErrors).toHaveProperty("email");
+    });
+
+    it("permintaan kedua dalam 30 detik tidak mengirim email lagi, setelah 30 detik dikirim lagi", async () => {
+      await requestReset().expect(202);
+      await requestReset().expect(202);
+      expect(ctx.mailer.sent).toHaveLength(1);
+
+      ctx.advance(31_000);
+      await requestReset().expect(202);
+      expect(ctx.mailer.sent).toHaveLength(2);
+    });
+
+    it("permintaan ke-6 dari IP yang sama dalam 15 menit dibalas 429", async () => {
+      const fromIp = () => request(ctx.app).post("/api/v1/auth/password-reset/request").set("X-Forwarded-For", "203.0.113.10");
+      for (let i = 0; i < 5; i++) await fromIp().send({ email: `orang${i}@email.com` }).expect(202);
+      const res = await fromIp().send({ email: "rani@email.com" }).expect(429);
+      expect(res.body.error).toEqual({ code: "TOO_MANY_REQUESTS", message: "Terlalu banyak permintaan reset password. Coba lagi nanti." });
+    });
+  });
+
+  describe("POST /password-reset/verify", () => {
+    it("200 dengan email pemilik token, dan token belum terpakai", async () => {
+      const token = await resetToken();
+      expect((await verify(token).expect(200)).body).toEqual({ data: { email: "rani@email.com" } });
+      await verify(token).expect(200);
+    });
+
+    it("400 INVALID_RESET_TOKEN untuk token kosong atau tidak dikenal", async () => {
+      for (const token of ["", "token-asal"]) {
+        const res = await verify(token).expect(400);
+        expect(res.body.error).toEqual({
+          code: "INVALID_RESET_TOKEN",
+          message: "Link reset sudah kedaluwarsa atau sudah dipakai. Minta link baru, ya.",
+        });
+      }
+    });
+
+    it("token yang sudah lewat 30 menit ditolak", async () => {
+      const token = await resetToken();
+      ctx.advance(30 * 60_000 + 1_000);
+      expect((await verify(token).expect(400)).body.error.code).toBe("INVALID_RESET_TOKEN");
+    });
+
+    it("link lama tidak berlaku lagi setelah pengguna meminta link baru", async () => {
+      const oldToken = await resetToken();
+      ctx.advance(31_000);
+      const newToken = await resetToken();
+      await verify(oldToken).expect(400);
+      await verify(newToken).expect(200);
+    });
+  });
+
+  describe("POST /password-reset/confirm", () => {
+    it("204, lalu login dengan password baru berhasil dan password lama ditolak", async () => {
+      const token = await resetToken();
+      const res = await confirm(token, "passwordBaru99").expect(204);
+      expect(res.text).toBe("");
+
+      await request(ctx.app).post("/api/v1/auth/login").send({ email: "rani@email.com", password: "passwordBaru99" }).expect(200);
+      await request(ctx.app).post("/api/v1/auth/login").send({ email: "rani@email.com", password: "rahasia123" }).expect(401);
+    });
+
+    it("token hanya bisa dipakai sekali", async () => {
+      const token = await resetToken();
+      await confirm(token, "passwordBaru99").expect(204);
+      expect((await confirm(token, "passwordLain77").expect(400)).body.error.code).toBe("INVALID_RESET_TOKEN");
+      await verify(token).expect(400);
+    });
+
+    it("password yang melanggar aturan dibalas 400 di field password, dan token masih bisa dipakai", async () => {
+      const token = await resetToken();
+      const res = await confirm(token, "tanpaangka").expect(400);
+      expect(res.body.error.code).toBe("VALIDATION_ERROR");
+      expect(res.body.error.details.fieldErrors.password).toEqual(["Password harus mengandung huruf dan angka"]);
+
+      await confirm(token, "passwordBaru99").expect(204);
+    });
+
+    it("token yang tidak dikenal dibalas INVALID_RESET_TOKEN", async () => {
+      expect((await confirm("token-asal", "passwordBaru99").expect(400)).body.error.code).toBe("INVALID_RESET_TOKEN");
+    });
+
+    it("400 VALIDATION_ERROR kalau token atau password tidak dikirim", async () => {
+      const res = await request(ctx.app).post("/api/v1/auth/password-reset/confirm").send({}).expect(400);
+      expect(Object.keys(res.body.error.details.fieldErrors).sort()).toEqual(["password", "token"]);
+    });
+
+    it("sesi lama dikeluarkan: token login yang dibuat sebelum reset dibalas 401, token baru diterima", async () => {
+      const login = await request(ctx.app).post("/api/v1/auth/login").send(rani).expect(200);
+      const userId = (await request(ctx.app).get("/api/v1/auth/me").set("Authorization", `Bearer ${login.body.data.access_token}`).expect(200)).body
+        .data.id;
+      // Token yang dibuat 1 menit sebelum reset. iat berpresisi detik, jadi token dari login di atas
+      // bisa jatuh di detik yang sama dengan reset dan tidak bisa dipakai untuk menguji ini.
+      const oldToken = await new SignJWT()
+        .setProtectedHeader({ alg: "HS256" })
+        .setSubject(userId)
+        .setIssuedAt(Math.floor(Date.now() / 1000) - 60)
+        .setExpirationTime("1h")
+        .sign(new TextEncoder().encode(JWT_SECRET));
+      await request(ctx.app).get("/api/v1/transactions").set("Authorization", `Bearer ${oldToken}`).expect(200);
+
+      await confirm(await resetToken(), "passwordBaru99").expect(204);
+
+      const rejected = await request(ctx.app).get("/api/v1/transactions").set("Authorization", `Bearer ${oldToken}`).expect(401);
+      expect(rejected.body.error).toEqual({ code: "UNAUTHORIZED", message: "Sesi kamu sudah habis. Silakan masuk lagi." });
+
+      const relogin = await request(ctx.app).post("/api/v1/auth/login").send({ email: "rani@email.com", password: "passwordBaru99" }).expect(200);
+      await request(ctx.app).get("/api/v1/auth/me").set("Authorization", `Bearer ${relogin.body.data.access_token}`).expect(200);
+    });
   });
 });

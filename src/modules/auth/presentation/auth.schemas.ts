@@ -43,6 +43,24 @@ export const loginBodySchema = z.object({
   password: z.string({ message: "Password wajib diisi" }).min(1, "Password wajib diisi"),
 });
 
+/** Body POST /auth/password-reset/request (API-CONTRACT.md bagian 4.13). Bentuk email sama dengan login. */
+export const passwordResetRequestBodySchema = z.object({ email: loginBodySchema.shape.email });
+
+/**
+ * Token reset dari link di email. String kosong tetap diterima di sini dan ditolak use case dengan
+ * INVALID_RESET_TOKEN, karena bagi pengguna artinya sama dengan link yang rusak.
+ * Batas 200 karakter hanya untuk menolak isian yang jelas bukan token (token asli 43 karakter).
+ */
+const resetTokenSchema = z.string({ message: "Token wajib diisi" }).max(200, "Token tidak valid");
+
+export const passwordResetVerifyBodySchema = z.object({ token: resetTokenSchema });
+
+/** Aturan password baru (huruf + angka, dsb.) dicek di domain, sama seperti register. */
+export const passwordResetConfirmBodySchema = z.object({
+  token: resetTokenSchema,
+  password: z.string({ message: "Password wajib diisi" }),
+});
+
 export function toAccessTokenDto(accessToken: AccessToken) {
   return { access_token: accessToken.token, expires_in: accessToken.expiresIn };
 }
