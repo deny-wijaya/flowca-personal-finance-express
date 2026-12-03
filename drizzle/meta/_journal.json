@@ -78,6 +78,13 @@
       "when": 1795936218574,
       "tag": "0010_transfers",
       "breakpoints": true
+    },
+    {
+      "idx": 11,
+      "version": "7",
+      "when": 1796281581621,
+      "tag": "0011_password_reset",
+      "breakpoints": true
     }
   ]
 }

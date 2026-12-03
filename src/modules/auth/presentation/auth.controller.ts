@@ -3,15 +3,28 @@ import { authOf } from "../../../shared/http/middlewares/require-auth.ts";
 import { parseRequest } from "../../../shared/http/validate.ts";
 import type { GetCurrentUser } from "../application/get-current-user.ts";
 import type { LoginUser } from "../application/login-user.ts";
+import type { RequestPasswordReset, ResetPassword, VerifyResetToken } from "../application/password-reset.ts";
 import type { RegisterUser } from "../application/register-user.ts";
 import type { UpdateProfile } from "../application/update-profile.ts";
-import { loginBodySchema, registerBodySchema, toAccessTokenDto, toUserDto, updateProfileBodySchema } from "./auth.schemas.ts";
+import {
+  loginBodySchema,
+  passwordResetConfirmBodySchema,
+  passwordResetRequestBodySchema,
+  passwordResetVerifyBodySchema,
+  registerBodySchema,
+  toAccessTokenDto,
+  toUserDto,
+  updateProfileBodySchema,
+} from "./auth.schemas.ts";
 
 export type AuthUseCases = {
   registerUser: RegisterUser;
   loginUser: LoginUser;
   getCurrentUser: GetCurrentUser;
   updateProfile: UpdateProfile;
+  requestPasswordReset: RequestPasswordReset;
+  verifyResetToken: VerifyResetToken;
+  resetPassword: ResetPassword;
 };
 
 /**
@@ -45,7 +58,26 @@ export function createAuthController(useCases: AuthUseCases) {
     res.json({ data: toUserDto(user) });
   };
 
-  return { register, login, me, updateMe };
+  /** Selalu 202, baik email terdaftar maupun tidak (API-CONTRACT.md bagian 4.13). */
+  const requestPasswordReset: RequestHandler = async (req, res) => {
+    const body = parseRequest(passwordResetRequestBodySchema, req.body);
+    await useCases.requestPasswordReset.execute(body.email);
+    res.status(202).end();
+  };
+
+  const verifyResetToken: RequestHandler = async (req, res) => {
+    const body = parseRequest(passwordResetVerifyBodySchema, req.body);
+    const result = await useCases.verifyResetToken.execute(body.token);
+    res.json({ data: { email: result.email } });
+  };
+
+  const confirmPasswordReset: RequestHandler = async (req, res) => {
+    const body = parseRequest(passwordResetConfirmBodySchema, req.body);
+    await useCases.resetPassword.execute(body);
+    res.status(204).end();
+  };
+
+  return { register, login, me, updateMe, requestPasswordReset, verifyResetToken, confirmPasswordReset };
 }
 
 export type AuthController = ReturnType<typeof createAuthController>;

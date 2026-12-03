@@ -27,3 +27,20 @@ export function createFailedAttemptLimit(options: { windowMs: number; limit: num
     },
   });
 }
+
+/**
+ * Membatasi SEMUA request per alamat IP dalam satu jendela waktu, berhasil maupun gagal.
+ * Dipakai untuk POST /auth/password-reset/request, karena setiap request yang berhasil bisa
+ * mengirim email, jadi yang perlu dibatasi justru request yang berhasil.
+ */
+export function createRequestLimit(options: { windowMs: number; limit: number; message: string }): RequestHandler {
+  return rateLimit({
+    windowMs: options.windowMs,
+    limit: options.limit,
+    standardHeaders: "draft-8",
+    legacyHeaders: false,
+    handler: (_req, _res, next) => {
+      next(new HttpError(429, "TOO_MANY_REQUESTS", options.message));
+    },
+  });
+}

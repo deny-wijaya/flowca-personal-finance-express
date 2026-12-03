@@ -19,5 +19,14 @@ services:
       timeout: 3s
       retries: 10
 
+  # Server SMTP tiruan untuk lokal. Email dari backend (misalnya link reset password) ditangkap di sini
+  # dan tidak benar-benar dikirim ke luar. Inbox-nya dibuka di http://localhost:8025.
+  mailpit:
+    image: axllent/mailpit:latest
+    restart: unless-stopped
+    ports:
+      - "1025:1025" # SMTP, dipakai backend lewat SMTP_URL=smtp://localhost:1025
+      - "8025:8025" # Web UI inbox
+
 volumes:
   postgres-data:

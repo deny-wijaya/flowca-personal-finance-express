@@ -12,6 +12,10 @@ const container = createContainer({
   databaseUrl: env.DATABASE_URL,
   jwtSecret: env.JWT_SECRET,
   jwtExpiresIn: env.JWT_EXPIRES_IN,
+  appUrl: env.APP_URL,
+  smtpUrl: env.SMTP_URL,
+  mailFrom: env.MAIL_FROM,
+  onMailError: (error) => logger.error({ err: error }, "Email gagal dikirim"),
 });
 const app = createApp({
   container,

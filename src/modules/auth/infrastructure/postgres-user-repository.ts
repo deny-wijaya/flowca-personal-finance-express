@@ -44,4 +44,8 @@ export class PostgresUserRepository implements UserRepository {
     const [row] = await this.#db.update(users).set({ name }).where(eq(users.id, id)).returning();
     return row ?? null;
   }
+
+  async updatePassword(id: string, passwordHash: string, changedAt: Date): Promise<void> {
+    await this.#db.update(users).set({ passwordHash, passwordChangedAt: changedAt }).where(eq(users.id, id));
+  }
 }

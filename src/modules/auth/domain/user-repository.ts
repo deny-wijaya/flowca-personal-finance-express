@@ -14,4 +14,6 @@ export interface UserRepository {
   create(input: NewUser): Promise<User>;
   /** Mengganti nama user. null kalau user dengan id itu tidak ada. */
   updateName(id: string, name: string): Promise<User | null>;
+  /** Mengganti hash password dan mencatat waktunya di `passwordChangedAt` (dipakai untuk mencabut sesi lama). */
+  updatePassword(id: string, passwordHash: string, changedAt: Date): Promise<void>;
 }

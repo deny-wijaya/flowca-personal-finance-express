@@ -14,4 +14,6 @@ export const users = pgTable("users", {
   // Waktu user mencentang persetujuan Syarat Layanan saat Daftar. NULL untuk user yang mendaftar
   // sebelum kolom ini ada, karena waktu persetujuan mereka tidak tercatat.
   termsAcceptedAt: timestamp("terms_accepted_at", { withTimezone: true }),
+  // Waktu password terakhir diganti lewat reset password. Token login yang dibuat sebelum waktu ini ditolak.
+  passwordChangedAt: timestamp("password_changed_at", { withTimezone: true }),
 });

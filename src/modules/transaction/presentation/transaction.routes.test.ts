@@ -4,6 +4,8 @@ import { beforeEach, describe, expect, it } from "vitest";
 import { createApp } from "../../../app.ts";
 import { createContainer } from "../../../di/container.ts";
 import { InMemoryUserRepository } from "../../auth/infrastructure/in-memory-user-repository.ts";
+import { InMemoryPasswordResetTokenRepository } from "../../auth/infrastructure/in-memory-password-reset-token-repository.ts";
+import { InMemoryMailer } from "../../auth/infrastructure/in-memory-mailer.ts";
 import { JoseTokenIssuer } from "../../auth/infrastructure/jose-token-issuer.ts";
 import { InMemoryAccountRepository } from "../infrastructure/in-memory-account-repository.ts";
 import { InMemoryBudgetRepository } from "../infrastructure/in-memory-budget-repository.ts";
@@ -28,6 +30,8 @@ function buildApp() {
     accountRepository,
     budgetRepository: new InMemoryBudgetRepository(categoryRepository),
     userRepository: new InMemoryUserRepository(),
+    passwordResetTokenRepository: new InMemoryPasswordResetTokenRepository(),
+    mailer: new InMemoryMailer(),
     jwtSecret: JWT_SECRET,
     clock: { now: () => new Date("2026-11-14T10:00:00+07:00") },
   });

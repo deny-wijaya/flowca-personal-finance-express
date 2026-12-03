@@ -11,7 +11,7 @@ import { createAuthRouter } from "./modules/auth/presentation/auth.routes.ts";
 import { createSummaryRouter, createTransactionRouter } from "./modules/transaction/presentation/transaction.routes.ts";
 import type { Logger } from "./shared/logger/logger.ts";
 import { errorHandler } from "./shared/http/middlewares/error-handler.ts";
-import { createFailedAttemptLimit } from "./shared/http/middlewares/rate-limit.ts";
+import { createFailedAttemptLimit, createRequestLimit } from "./shared/http/middlewares/rate-limit.ts";
 import { createRequireAuth } from "./shared/http/middlewares/require-auth.ts";
 import { notFoundHandler } from "./shared/http/middlewares/not-found.ts";
 
@@ -34,19 +34,26 @@ export function createRouterApp(container: Container): Router {
   const router = Router();
   // requireAuth dipasang per router, bukan untuk semua route: /auth/register dan /auth/login
   // harus bisa dipanggil oleh user yang belum punya token.
-  const requireAuth = createRequireAuth((token) => container.tokenVerifier.verify(token));
+  // Selain memeriksa tanda tangan JWT, token yang dibuat sebelum password diganti juga ditolak (bagian 4.13).
+  const requireAuth = createRequireAuth((token) => container.authenticateToken.execute(token));
   // PRD C5: maksimal 5 login gagal per menit per IP user.
   const loginLimit = createFailedAttemptLimit({
     windowMs: 60_000,
     limit: 5,
     message: "Terlalu banyak percobaan masuk. Coba lagi dalam 1 menit.",
   });
+  // API-CONTRACT.md bagian 4.13: maksimal 5 permintaan email reset per 15 menit per IP.
+  const passwordResetLimit = createRequestLimit({
+    windowMs: 15 * 60_000,
+    limit: 5,
+    message: "Terlalu banyak permintaan reset password. Coba lagi nanti.",
+  });
   router.use("/transactions", requireAuth, createTransactionRouter(container.transactionController));
   router.use("/summary", requireAuth, createSummaryRouter(container.transactionController));
   router.use("/categories", requireAuth, createCategoryRouter(container.categoryController));
   router.use("/accounts", requireAuth, createAccountRouter(container.accountController));
   router.use("/budgets", requireAuth, createBudgetRouter(container.budgetController));
-  router.use("/auth", createAuthRouter(container.authController, { requireAuth, loginLimit }));
+  router.use("/auth", createAuthRouter(container.authController, { requireAuth, loginLimit, passwordResetLimit }));
   return router;
 }
 

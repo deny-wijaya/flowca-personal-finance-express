@@ -52,6 +52,15 @@ describe.skipIf(!url)("PostgresUserRepository", () => {
     expect(await repository.updateName("usr_tidak_ada", "Siapa")).toBeNull();
   });
 
+  it("user baru belum pernah ganti password, lalu updatePassword mengganti hash dan mencatat waktunya", async () => {
+    const created = await repository.create(rani);
+    expect(created.passwordChangedAt).toBeNull();
+
+    const changedAt = new Date("2026-12-03T10:00:00.123Z");
+    await repository.updatePassword(created.id, "$argon2id$baru", changedAt);
+    expect(await repository.findById(created.id)).toEqual({ ...created, passwordHash: "$argon2id$baru", passwordChangedAt: changedAt });
+  });
+
   it("findByEmail mengembalikan null untuk email yang tidak terdaftar", async () => {
     expect(await repository.findByEmail("tidak.ada@email.com")).toBeNull();
   });
