@@ -57,6 +57,7 @@ Kita memakai cursor, bukan offset (`page=2`), karena data transaksi terus bertam
 |---|---|---|
 | 400 | `VALIDATION_ERROR` | Bentuk request salah (field kurang, tipe salah) atau melanggar aturan bisnis |
 | 400 | `INVALID_JSON` | Body bukan JSON yang valid |
+| 400 | `NO_ACCOUNT` | Catat cepat dipanggil oleh pengguna yang belum punya akun (lihat 4.14) |
 | 400 | `INVALID_RESET_TOKEN` | Token reset password tidak ada, sudah kedaluwarsa, atau sudah dipakai (lihat 4.13) |
 | 401 | `INVALID_CREDENTIALS` | Login dengan email yang tidak terdaftar atau password yang salah (Fase 2) |
 | 401 | `UNAUTHORIZED` | Token tidak ada atau tidak valid (Fase 2) |
@@ -90,6 +91,7 @@ Kita memakai cursor, bukan offset (`page=2`), karena data transaksi terus bertam
 | `DELETE` | `/budgets/:category_id` | Wajib | - | Kosong, status `204` |
 | `GET` | `/categories` | Wajib | `type`, `limit`, `cursor`, semua opsional (lihat 4.6) | `CategoryDto[]` dengan `page` |
 | `POST` | `/categories` | Wajib | `{ name, type }` (lihat 4.6) | `CategoryDto`, status `201` |
+| `POST` | `/quick-entries/parse` | Wajib | `{ text }` (lihat 4.14) | `QuickEntryResultDto` |
 | `POST` | `/auth/register` | Tidak | `{ name, email, password }` | `UserDto`, status `201` (lihat 4.1) |
 | `POST` | `/auth/login` | Tidak | `{ email, password }` | `{ access_token, expires_in }` (lihat 4.2) |
 | `GET` | `/auth/me` | Wajib | - | `UserDto` (lihat 4.3) |
@@ -736,3 +738,52 @@ Status-nya `400`. Frontend menampilkan tampilan "link kedaluwarsa" di layar Rese
 - Kalau berhasil, password diganti, token ditandai sudah dipakai, dan response-nya `204` tanpa body. Frontend lalu menampilkan "Password berhasil diganti" dan tombol ke layar Login. Pengguna tidak otomatis login.
 
 **Sesi lama dikeluarkan.** Saat password diganti, backend mencatat waktunya di kolom `users.password_changed_at`. Setiap endpoint yang wajib login menolak token yang dibuat (`iat`) sebelum waktu itu dengan `401 UNAUTHORIZED` dan pesan "Sesi kamu sudah habis. Silakan masuk lagi." Jadi kalau ada orang lain yang masih login dengan akun itu di perangkat lain, sesinya langsung berakhir. Pengguna sendiri juga perlu login lagi di semua perangkat, sesuai teks "Semua sesi lama sudah dikeluarkan" di layar Reset password.
+
+### 4.14 Catat cepat (`POST /quick-entries/parse`)
+
+Dipakai menu **Catat cepat** (rute `/quick-add`, atau panel kanan di desktop) saat pengguna mengirim kalimat bebas seperti "kopi susu 22 ribu pakai bca". Endpoint ini hanya membaca kalimat dan mengembalikan draf. Tidak ada transaksi yang tersimpan. Frontend menampilkan draf di DraftCard, lalu menyimpan draf yang dikonfirmasi pengguna lewat `POST /transactions` seperti biasa.
+
+Request:
+
+```json
+{ "text": "kopi susu 22 ribu pakai bca, parkir 2rb" }
+```
+
+- `text` wajib, maksimal 200 karakter setelah spasi di awal dan akhir dibuang. Kalau kosong atau terlalu panjang, dibalas `400 VALIDATION_ERROR` dengan pesan di `details.fieldErrors.text`.
+- Kalau pengguna belum punya akun sama sekali, dibalas `400 NO_ACCOUNT` dengan pesan "Kamu belum punya akun. Tambahkan dulu di menu Akun."
+
+Response `200`:
+
+```json
+{
+  "data": {
+    "intent": "transaction",
+    "source": "ai",
+    "drafts": [
+      { "name": "Kopi susu", "type": "expense", "amount": 22000, "category_id": "cat_expense_makanan", "account_id": "acc_8f1c...", "day": "today" },
+      { "name": "Parkir", "type": "expense", "amount": 2000, "category_id": "cat_expense_transportasi", "account_id": "acc_8f1c...", "day": "today" }
+    ]
+  }
+}
+```
+
+### `QuickEntryResultDto`
+
+| Field | Tipe | Keterangan |
+|---|---|---|
+| `intent` | `"transaction"` \| `"need_amount"` \| `"off_topic"` | `transaction`: ada minimal satu draf. `need_amount`: kalimatnya tanpa nominal, `drafts` kosong. `off_topic`: kalimatnya bukan soal transaksi, `drafts` kosong |
+| `source` | `"ai"` \| `"rule"` | `ai`: dibaca Claude. `rule`: dibaca parser regex, yaitu saat Claude tidak dipasang, error, kuota harian pengguna (100 panggilan) habis, atau kalimat tidak punya angka sama sekali |
+| `drafts` | `QuickDraftDto[]` | Maksimal 10 |
+
+### `QuickDraftDto`
+
+| Field | Tipe | Keterangan |
+|---|---|---|
+| `name` | string | Nama singkat transaksi, maksimal 200 karakter. Frontend menyimpannya sebagai `note` |
+| `type` | `"income"` \| `"expense"` | Catat cepat tidak membuat transfer |
+| `amount` | integer | Rupiah, lebih dari 0 |
+| `category_id` | string | Selalu kategori milik pengguna (bawaan atau kustom) dengan jenis yang sama dengan `type` |
+| `account_id` | string | Selalu akun milik pengguna |
+| `day` | `"today"` \| `"yesterday"` | Frontend mengubahnya menjadi `occurred_at` saat menyimpan |
+
+Backend selalu memeriksa ulang hasil Claude sebelum membalas: id kategori atau akun yang tidak valid diganti kategori "Lainnya" dan akun tunai, draf dengan nominal tidak valid dibuang. Jadi frontend boleh langsung memakai `category_id` dan `account_id` untuk `POST /transactions`.
