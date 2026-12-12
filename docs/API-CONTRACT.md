@@ -287,6 +287,8 @@ Response ini juga membawa header `Retry-After` (jumlah detik sampai jatah percob
 
 **IP pengguna dikirim lewat `X-Forwarded-For`.** Request login ke API dikirim oleh server Next, bukan langsung oleh browser, jadi alamat IP yang dilihat API adalah IP server Next. Supaya batasnya berlaku per pengguna, frontend wajib meneruskan IP browser di header `X-Forwarded-For`. API hanya mempercayai header ini dari alamat yang diizinkan di env `TRUST_PROXY` (bawaannya `loopback`, yaitu server di mesin yang sama). Dari alamat lain, header ini diabaikan supaya tidak bisa dipalsukan.
 
+**Saat deploy di Vercel, IP dikirim lewat `X-Client-Ip` dan `X-Proxy-Secret`.** Vercel selalu menimpa `X-Forwarded-For` dengan IP server Next, dan IP itu berubah-ubah, jadi `TRUST_PROXY` tidak bisa dipakai. Karena itu frontend juga mengirim IP browser di header `X-Client-Ip`, ditambah header `X-Proxy-Secret` berisi rahasia bersama (env `PROXY_SECRET` di API dan `API_PROXY_SECRET` di Next, nilainya harus sama). API memakai `X-Client-Ip` hanya kalau `X-Proxy-Secret` cocok dan isinya alamat IP yang valid. Kalau `PROXY_SECRET` kosong (lokal), kedua header ini diabaikan.
+
 ### 4.3 Profil pengguna yang sedang login (`GET` dan `PATCH /auth/me`)
 
 Dipakai frontend untuk menampilkan nama dan email di kartu profil, dan untuk memastikan token di cookie masih berlaku. Wajib membawa header `Authorization: Bearer <access_token>`.

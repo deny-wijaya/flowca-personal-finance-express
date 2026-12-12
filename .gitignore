@@ -9,3 +9,5 @@ coverage/
 **/.omc/
 # Foto nota untuk npm run eval:receipt. Bisa memuat data pribadi, jadi tidak ikut git.
 eval-data/
+# Folder hasil `vercel link` / `vercel pull`, berisi id project dan env lokal.
+.vercel/

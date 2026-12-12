@@ -12,6 +12,7 @@ import { createQuickEntryRouter } from "./modules/quick-entry/presentation/quick
 import { createSummaryRouter, createTransactionRouter } from "./modules/transaction/presentation/transaction.routes.ts";
 import type { Logger } from "./shared/logger/logger.ts";
 import { errorHandler } from "./shared/http/middlewares/error-handler.ts";
+import { createClientIpFromProxy } from "./shared/http/middlewares/client-ip-from-proxy.ts";
 import { createFailedAttemptLimit, createRequestLimit } from "./shared/http/middlewares/rate-limit.ts";
 import { createRequireAuth } from "./shared/http/middlewares/require-auth.ts";
 import { notFoundHandler } from "./shared/http/middlewares/not-found.ts";
@@ -23,6 +24,8 @@ export type AppOptions = {
   corsOrigins: string[];
   /** Nilai "trust proxy" Express. Bawaannya "loopback": hanya percaya X-Forwarded-For dari 127.0.0.1 / ::1. */
   trustProxy?: string;
+  /** Rahasia bersama dengan server Next untuk membaca IP user di Vercel (env PROXY_SECRET). Kosong di lokal. */
+  proxySecret?: string;
 };
 
 /**
@@ -65,12 +68,15 @@ export function createRouterApp(container: Container): Router {
   return router;
 }
 
-export function createApp({ container, logger, apiPrefix, corsOrigins, trustProxy = "loopback" }: AppOptions): Express {
+export function createApp({ container, logger, apiPrefix, corsOrigins, trustProxy = "loopback", proxySecret }: AppOptions): Express {
   const app = express();
   // Request ke API datang dari server Next, bukan langsung dari browser. Dengan pengaturan ini,
   // `req.ip` diambil dari header X-Forwarded-For, tapi hanya kalau request datang dari alamat
   // yang dipercaya. Dari alamat lain header itu diabaikan, jadi IP tidak bisa dipalsukan.
   app.set("trust proxy", trustProxy);
+  // Di Vercel, X-Forwarded-For berisi IP server Next, jadi IP user dibaca dari X-Client-Ip yang
+  // disertai rahasia bersama. Dipasang sebelum route supaya rate limit login melihat IP user.
+  app.use(createClientIpFromProxy(proxySecret));
 
   // Logger dipasang paling awal supaya `req.log` sudah tersedia untuk semua middleware berikutnya,
   // termasuk saat express.json() gagal membaca body.
