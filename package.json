@@ -19,6 +19,7 @@
     "db:migrate": "drizzle-kit migrate",
     "db:studio": "drizzle-kit studio",
     "db:seed": "node --env-file-if-exists=.env src/scripts/seed.ts",
+    "eval:quick-entry": "node --env-file-if-exists=.env src/scripts/eval-quick-entry.ts",
     "test:db": "TEST_DATABASE_URL=postgres://finance:finance@localhost:5433/personal_finance_test vitest run --no-file-parallelism src/modules/*/infrastructure src/shared/database",
     "test:arch": "vitest run src/architecture.test.ts",
     "db:check": "drizzle-kit check && drizzle-kit generate && git diff --exit-code -- drizzle && test -z \"$(git ls-files --others --exclude-standard drizzle)\"",
@@ -26,6 +27,7 @@
     "prepare": "git config core.hooksPath .githooks || true"
   },
   "dependencies": {
+    "@anthropic-ai/sdk": "^1.19.0",
     "argon2": "^0.45.2",
     "cors": "^2.8.6",
     "drizzle-orm": "^0.45.4",

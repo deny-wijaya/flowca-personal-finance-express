@@ -34,6 +34,16 @@ const envSchema = z.object({
   SMTP_URL: z.string().regex(/^smtps?:\/\//, "SMTP_URL harus diawali smtp:// atau smtps://").default("smtp://localhost:1025"),
   // Nama dan alamat pengirim email.
   MAIL_FROM: z.string().min(1).default("Flowca <no-reply@flowca.local>"),
+  // Key Claude API untuk Catat cepat. Boleh kosong: Catat cepat lalu memakai parser regex saja, tanpa biaya.
+  // Jangan pernah dikirim ke frontend.
+  ANTHROPIC_API_KEY: z
+    .string()
+    .optional()
+    .transform((value) => value?.trim() || undefined),
+  // Model Claude untuk Catat cepat (PLAN-QUICK-ENTRY-AI.md).
+  QUICK_ENTRY_MODEL: z.string().min(1).default("claude-haiku-5-5"),
+  // Batas panggilan Claude per user per hari. Setelah habis, Catat cepat memakai regex sampai besok.
+  QUICK_ENTRY_DAILY_LIMIT: z.coerce.number().int().positive().default(100),
 });
 
 export type Env = z.infer<typeof envSchema>;

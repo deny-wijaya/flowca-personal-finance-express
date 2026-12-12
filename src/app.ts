@@ -8,6 +8,7 @@ import { createAccountRouter } from "./modules/transaction/presentation/account.
 import { createBudgetRouter } from "./modules/transaction/presentation/budget.routes.ts";
 import { createCategoryRouter } from "./modules/transaction/presentation/category.routes.ts";
 import { createAuthRouter } from "./modules/auth/presentation/auth.routes.ts";
+import { createQuickEntryRouter } from "./modules/quick-entry/presentation/quick-entry.routes.ts";
 import { createSummaryRouter, createTransactionRouter } from "./modules/transaction/presentation/transaction.routes.ts";
 import type { Logger } from "./shared/logger/logger.ts";
 import { errorHandler } from "./shared/http/middlewares/error-handler.ts";
@@ -53,6 +54,7 @@ export function createRouterApp(container: Container): Router {
   router.use("/categories", requireAuth, createCategoryRouter(container.categoryController));
   router.use("/accounts", requireAuth, createAccountRouter(container.accountController));
   router.use("/budgets", requireAuth, createBudgetRouter(container.budgetController));
+  router.use("/quick-entries", requireAuth, createQuickEntryRouter(container.quickEntryController));
   router.use("/auth", createAuthRouter(container.authController, { requireAuth, loginLimit, passwordResetLimit }));
   return router;
 }
