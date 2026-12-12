@@ -47,8 +47,11 @@ import { createTransactionController } from "../modules/transaction/presentation
 import { createDatabase } from "../shared/database/database.ts";
 import Anthropic from "@anthropic-ai/sdk";
 import { ParseQuickEntry } from "../modules/quick-entry/application/parse-quick-entry.ts";
+import { ReadReceipt } from "../modules/quick-entry/application/read-receipt.ts";
 import type { AiUsageLimiter, QuickEntryInterpreter } from "../modules/quick-entry/domain/quick-entry.ts";
+import type { ReceiptInterpreter } from "../modules/quick-entry/domain/receipt.ts";
 import { ClaudeQuickEntryInterpreter } from "../modules/quick-entry/infrastructure/claude-quick-entry-interpreter.ts";
+import { ClaudeReceiptInterpreter } from "../modules/quick-entry/infrastructure/claude-receipt-interpreter.ts";
 import { InMemoryAiUsageLimiter } from "../modules/quick-entry/infrastructure/in-memory-ai-usage-limiter.ts";
 import { RuleBasedQuickEntryInterpreter } from "../modules/quick-entry/infrastructure/rule-based-quick-entry-interpreter.ts";
 import { createQuickEntryController } from "../modules/quick-entry/presentation/quick-entry.controller.ts";
@@ -100,6 +103,14 @@ export type ContainerOverrides = {
   /** Batas panggilan AI per user per hari. Bawaannya 100. */
   quickEntryDailyLimit?: number;
   aiUsageLimiter?: AiUsageLimiter;
+  /**
+   * Interpreter AI foto nota. Kalau tidak diberikan, dibuat ClaudeReceiptInterpreter dari `anthropicApiKey`.
+   * Kalau key-nya juga kosong, nilainya null dan POST /quick-entries/receipt membalas 503 AI_UNAVAILABLE.
+   */
+  receiptAi?: ReceiptInterpreter | null;
+  /** Batas foto nota per user per hari. Bawaannya 20. */
+  receiptDailyLimit?: number;
+  receiptUsageLimiter?: AiUsageLimiter;
   /** Dipanggil saat Claude error dan Catat cepat memakai regex. main.ts mengisinya dengan logger. */
   onAiError?: (error: unknown) => void;
 };
@@ -176,6 +187,14 @@ export function createContainer(overrides: ContainerOverrides = {}) {
       clock,
       onAiError: overrides.onAiError ?? ((error) => console.error("Claude gagal, Catat cepat memakai regex", error)),
     }),
+    readReceipt: new ReadReceipt({
+      ai: overrides.receiptAi !== undefined ? overrides.receiptAi : createReceiptAi(overrides),
+      limiter: overrides.receiptUsageLimiter ?? new InMemoryAiUsageLimiter(overrides.receiptDailyLimit ?? 20),
+      categories: categoryRepository,
+      accounts: accountRepository,
+      clock,
+      onAiError: overrides.onAiError ?? ((error) => console.error("Claude gagal membaca foto nota", error)),
+    }),
   });
 
   // Satu pool dipakai bersama oleh semua repository Postgres, dan ditutup sekali saat shutdown.
@@ -200,6 +219,14 @@ function createQuickEntryAi({ anthropicApiKey, quickEntryModel }: ContainerOverr
   // cepat jatuh ke regex daripada menunggu lama.
   const client = new Anthropic({ apiKey: anthropicApiKey, timeout: 10_000, maxRetries: 1 });
   return new ClaudeQuickEntryInterpreter({ client, model: quickEntryModel ?? "claude-haiku-5-5" });
+}
+
+function createReceiptAi({ anthropicApiKey, quickEntryModel }: ContainerOverrides): ReceiptInterpreter | null {
+  if (!anthropicApiKey) return null;
+  // Timeout lebih longgar dari Catat cepat teks (20 detik): upload dan pembacaan gambar lebih lama,
+  // dan user memang sedang menunggu bubble "Membaca nota…".
+  const client = new Anthropic({ apiKey: anthropicApiKey, timeout: 20_000, maxRetries: 1 });
+  return new ClaudeReceiptInterpreter({ client, model: quickEntryModel ?? "claude-haiku-5-5" });
 }
 
 function createTokenIssuer(overrides: ContainerOverrides): TokenIssuer {

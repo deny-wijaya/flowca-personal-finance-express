@@ -44,6 +44,8 @@ const envSchema = z.object({
   QUICK_ENTRY_MODEL: z.string().min(1).default("claude-haiku-5-5"),
   // Batas panggilan Claude per user per hari. Setelah habis, Catat cepat memakai regex sampai besok.
   QUICK_ENTRY_DAILY_LIMIT: z.coerce.number().int().positive().default(100),
+  // Batas foto nota yang dibaca Claude per user per hari (PLAN-RECEIPT-AI.md). Setelah habis, endpoint membalas 503.
+  RECEIPT_DAILY_LIMIT: z.coerce.number().int().positive().default(20),
 });
 
 export type Env = z.infer<typeof envSchema>;

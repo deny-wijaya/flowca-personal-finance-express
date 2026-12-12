@@ -66,10 +66,11 @@ Kita memakai cursor, bukan offset (`page=2`), karena data transaksi terus bertam
 | 409 | `EMAIL_ALREADY_REGISTERED` | Register dengan email yang sudah dipakai akun lain (Fase 2) |
 | 409 | `ACCOUNT_ALREADY_EXISTS` | Membuat akun dengan nama yang sudah dipakai akun lain milik pengguna yang sama (lihat 4.8) |
 | 409 | `CATEGORY_ALREADY_EXISTS` | Membuat kategori dengan nama yang sudah ada untuk jenis yang sama (lihat 4.6) |
-| 413 | `PAYLOAD_TOO_LARGE` | Body lebih dari 100 KB |
+| 413 | `PAYLOAD_TOO_LARGE` | Body lebih dari 100 KB, atau lebih dari 2 MB untuk `POST /quick-entries/receipt` |
 | 422 | `DOMAIN_ERROR` | Aturan bisnis lain yang bukan validasi field |
 | 429 | `TOO_MANY_REQUESTS` | Melewati rate limit (Fase 2) |
 | 500 | `INTERNAL_ERROR` | Error yang tidak terduga |
+| 503 | `AI_UNAVAILABLE` | Baca foto nota tidak bisa dipakai: Claude tidak dipasang atau error, atau kuota harian pengguna habis (lihat 4.15) |
 
 ## 3. Daftar endpoint
 
@@ -92,6 +93,7 @@ Kita memakai cursor, bukan offset (`page=2`), karena data transaksi terus bertam
 | `GET` | `/categories` | Wajib | `type`, `limit`, `cursor`, semua opsional (lihat 4.6) | `CategoryDto[]` dengan `page` |
 | `POST` | `/categories` | Wajib | `{ name, type }` (lihat 4.6) | `CategoryDto`, status `201` |
 | `POST` | `/quick-entries/parse` | Wajib | `{ text }` (lihat 4.14) | `QuickEntryResultDto` |
+| `POST` | `/quick-entries/receipt` | Wajib | `{ image_base64, media_type }` (lihat 4.15) | `ReceiptResultDto` |
 | `POST` | `/auth/register` | Tidak | `{ name, email, password }` | `UserDto`, status `201` (lihat 4.1) |
 | `POST` | `/auth/login` | Tidak | `{ email, password }` | `{ access_token, expires_in }` (lihat 4.2) |
 | `GET` | `/auth/me` | Wajib | - | `UserDto` (lihat 4.3) |
@@ -787,3 +789,45 @@ Response `200`:
 | `day` | `"today"` \| `"yesterday"` | Frontend mengubahnya menjadi `occurred_at` saat menyimpan |
 
 Backend selalu memeriksa ulang hasil Claude sebelum membalas: id kategori atau akun yang tidak valid diganti kategori "Lainnya" dan akun tunai, draf dengan nominal tidak valid dibuang. Jadi frontend boleh langsung memakai `category_id` dan `account_id` untuk `POST /transactions`.
+
+### 4.15 Baca foto nota (`POST /quick-entries/receipt`)
+
+Dipakai menu **Catat cepat** saat pengguna memotret atau memilih foto nota (chip **Foto nota** di HP, atau kotak "Seret foto nota ke sini" di panel desktop). Claude membaca foto dan backend mengembalikan satu draf pengeluaran dengan total nota. Sama seperti 4.14, tidak ada transaksi yang tersimpan. Foto hanya diproses di memori dan tidak disimpan oleh backend.
+
+Request:
+
+```json
+{ "image_base64": "/9j/4AAQSkZJRgABAQ...", "media_type": "image/jpeg" }
+```
+
+- `image_base64` wajib, berisi isi file gambar dalam base64 tanpa awalan `data:image/...;base64,`.
+- `media_type` wajib, salah satu dari `image/jpeg`, `image/png`, atau `image/webp`.
+- Gambar maksimal 1,5 MB setelah di-decode, dan body maksimal 2 MB. Frontend sebaiknya memperkecil foto dulu (sisi terpanjang sekitar 1600 px, JPEG). Gambar yang terlalu besar dibalas `400 VALIDATION_ERROR` dengan pesan di `details.fieldErrors.image_base64`. Body di atas 2 MB dibalas `413 PAYLOAD_TOO_LARGE`.
+- Kalau pengguna belum punya akun, dibalas `400 NO_ACCOUNT` seperti di 4.14.
+- Kalau Claude tidak dipasang, error, atau kuota harian pengguna (20 foto) habis, dibalas `503 AI_UNAVAILABLE`. Tidak ada cadangan tanpa AI untuk gambar, jadi frontend sebaiknya meminta pengguna mengetik totalnya.
+- Maksimal 10 request per menit per alamat IP. Lebih dari itu dibalas `429 TOO_MANY_REQUESTS`.
+
+Response `200`:
+
+```json
+{
+  "data": {
+    "intent": "receipt",
+    "source": "ai",
+    "draft": { "name": "Belanja di Indomaret", "type": "expense", "amount": 87500, "category_id": "cat_expense_belanja", "account_id": "acc_8f1c...", "day": "today" },
+    "note": "3 item terbaca: beras 5 kg, minyak goreng 2 L, sabun cuci. Dibayar dengan QRIS, jadi aku pilih BCA."
+  }
+}
+```
+
+### `ReceiptResultDto`
+
+| Field | Tipe | Keterangan |
+|---|---|---|
+| `intent` | `"receipt"` \| `"not_receipt"` \| `"unreadable"` | `receipt`: nota terbaca dan `draft` terisi. `not_receipt`: foto bukan nota. `unreadable`: foto nota tapi totalnya tidak terbaca |
+| `source` | `"ai"` | Selalu `ai`. Disediakan supaya bentuknya sama dengan `QuickEntryResultDto` |
+| `draft` | `QuickDraftDto` \| `null` | Terisi hanya kalau `intent` bernilai `receipt`. `type` selalu `expense` |
+| `note` | string \| `null` | Ringkasan untuk ditampilkan di bawah draf: item yang terbaca, alasan akun dipilih, tanggal di nota kalau bukan hari ini atau kemarin, dan peringatan kalau jumlah harga item jauh berbeda dari total |
+
+Backend memeriksa ulang hasil Claude dengan aturan yang sama seperti 4.14, jadi `category_id` dan `account_id` di `draft` boleh langsung dipakai untuk `POST /transactions`.
+

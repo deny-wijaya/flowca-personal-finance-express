@@ -1,4 +1,3 @@
-import { MAX_PAGE_LIMIT } from "../../../shared/domain/pagination.ts";
 import { ValidationError } from "../../../shared/domain/errors.ts";
 import type { Clock } from "../../transaction/application/clock.ts";
 import type { AccountRepository } from "../../transaction/domain/account-repository.ts";
@@ -14,6 +13,7 @@ import {
   type QuickEntryInterpreter,
   type QuickEntryResult,
 } from "../domain/quick-entry.ts";
+import { loadQuickEntryContext } from "./load-quick-entry-context.ts";
 
 export type ParseQuickEntryDeps = {
   /** Interpreter AI (Claude). null kalau ANTHROPIC_API_KEY kosong, jadi selalu memakai `rule`. */
@@ -52,7 +52,7 @@ export class ParseQuickEntry {
     // Saringan gratis: tanpa angka atau kata bilangan, AI tidak dipanggil sama sekali.
     if (!hasAmountHint(text)) return { intent: "need_amount", source: "rule", drafts: [] };
 
-    const context = await this.#loadContext(userId);
+    const context = await loadQuickEntryContext(this.#deps, userId);
     if (context.accounts.length === 0) {
       throw new ValidationError("Kamu belum punya akun. Tambahkan dulu di menu Akun.", "text", "NO_ACCOUNT");
     }
@@ -79,21 +79,6 @@ export class ParseQuickEntry {
       }
     }
     return { interpreted: await rule.interpret(text, context), source: "rule" as const };
-  }
-
-  /**
-   * Satu halaman maksimal (100) sudah cukup: kategori bawaan hanya 14 dan akun jarang lebih dari 10.
-   * Kalau user punya lebih dari 100 kategori kustom, sisanya tidak ditawarkan ke interpreter.
-   */
-  async #loadContext(userId: string): Promise<QuickEntryContext> {
-    const [categoryPage, accountPage] = await Promise.all([
-      this.#deps.categories.list(userId, {}, { limit: MAX_PAGE_LIMIT }),
-      this.#deps.accounts.list(userId, { limit: MAX_PAGE_LIMIT }),
-    ]);
-    return {
-      categories: categoryPage.items.map(({ id, name, type }) => ({ id, name, type })),
-      accounts: accountPage.items.map(({ id, name, kind }) => ({ id, name, kind })),
-    };
   }
 }
 

@@ -19,6 +19,7 @@ const container = createContainer({
   anthropicApiKey: env.ANTHROPIC_API_KEY,
   quickEntryModel: env.QUICK_ENTRY_MODEL,
   quickEntryDailyLimit: env.QUICK_ENTRY_DAILY_LIMIT,
+  receiptDailyLimit: env.RECEIPT_DAILY_LIMIT,
   // User tetap dilayani regex, tapi error Claude (saldo habis, key salah, timeout) harus terlihat di log.
   onAiError: (error) => logger.warn({ err: error }, "Claude gagal, Catat cepat memakai regex"),
 });

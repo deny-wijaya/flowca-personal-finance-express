@@ -54,7 +54,13 @@ export function createRouterApp(container: Container): Router {
   router.use("/categories", requireAuth, createCategoryRouter(container.categoryController));
   router.use("/accounts", requireAuth, createAccountRouter(container.accountController));
   router.use("/budgets", requireAuth, createBudgetRouter(container.budgetController));
-  router.use("/quick-entries", requireAuth, createQuickEntryRouter(container.quickEntryController));
+  // API-CONTRACT.md bagian 4.15: maksimal 10 foto nota per menit per IP, untuk menahan upload beruntun karena bug.
+  const receiptLimit = createRequestLimit({
+    windowMs: 60_000,
+    limit: 10,
+    message: "Terlalu banyak foto nota dalam satu menit. Coba lagi sebentar lagi.",
+  });
+  router.use("/quick-entries", requireAuth, createQuickEntryRouter(container.quickEntryController, { receiptLimit }));
   router.use("/auth", createAuthRouter(container.authController, { requireAuth, loginLimit, passwordResetLimit }));
   return router;
 }
@@ -81,6 +87,9 @@ export function createApp({ container, logger, apiPrefix, corsOrigins, trustProx
   );
   app.use(helmet());
   app.use(cors({ origin: corsOrigins }));
+  // Foto nota (bagian 4.15) dikirim sebagai base64, jadi route itu mendapat batas body 2 MB.
+  // Parser ini harus dipasang sebelum parser global: body-parser melewati request yang body-nya sudah dibaca.
+  app.use(`${apiPrefix}/quick-entries/receipt`, express.json({ limit: "2mb" }));
   app.use(express.json({ limit: "100kb" }));
 
   app.get("/health", (_req, res) => {

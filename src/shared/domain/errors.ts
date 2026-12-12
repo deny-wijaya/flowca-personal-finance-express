@@ -55,3 +55,14 @@ export class NotFoundError extends DomainError {
     this.name = "NotFoundError";
   }
 }
+
+/**
+ * Layanan pendukung sedang tidak bisa dipakai, misalnya Claude untuk baca foto nota: API key kosong,
+ * Claude error, atau kuota harian user habis. Diterjemahkan menjadi 503.
+ */
+export class ServiceUnavailableError extends DomainError {
+  constructor(message: string, code: string) {
+    super(message, code);
+    this.name = "ServiceUnavailableError";
+  }
+}
