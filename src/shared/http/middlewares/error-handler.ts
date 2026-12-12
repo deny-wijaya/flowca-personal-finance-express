@@ -1,5 +1,5 @@
 import type { ErrorRequestHandler } from "express";
-import { ConflictError, DomainError, NotFoundError, UnauthorizedError, ValidationError } from "../../domain/errors.ts";
+import { ConflictError, DomainError, NotFoundError, ServiceUnavailableError, UnauthorizedError, ValidationError } from "../../domain/errors.ts";
 import { HttpError } from "../http-error.ts";
 
 type ErrorBody = { error: { code: string; message: string; details?: unknown } };
@@ -17,7 +17,9 @@ export const errorHandler: ErrorRequestHandler = (err, req, res, next) => {
 
   const { status, body } = toErrorResponse(err);
 
-  if (status >= 500) {
+  // DomainError dengan status 5xx (misalnya 503 AI_UNAVAILABLE) sudah diperkirakan, jadi dicatat sebagai warn.
+  // Error penyebabnya sendiri (misalnya Claude error) sudah dicatat lewat onAiError.
+  if (status >= 500 && !(err instanceof DomainError)) {
     req.log.error({ err }, "Unhandled error");
   } else {
     req.log.warn({ code: body.error.code, msg: body.error.message }, "Request ditolak");
@@ -43,6 +45,9 @@ function toErrorResponse(err: unknown): { status: number; body: ErrorBody } {
   }
   if (err instanceof NotFoundError) {
     return { status: 404, body: { error: { code: err.code, message: err.message } } };
+  }
+  if (err instanceof ServiceUnavailableError) {
+    return { status: 503, body: { error: { code: err.code, message: err.message } } };
   }
   if (err instanceof DomainError) {
     return { status: 422, body: { error: { code: err.code, message: err.message } } };

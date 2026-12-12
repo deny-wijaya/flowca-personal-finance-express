@@ -1,29 +1,9 @@
-import { createApp } from "./app.ts";
 import { loadEnv } from "./config/env.ts";
-import { createContainer } from "./di/container.ts";
-import { createLogger } from "./shared/logger/logger.ts";
+import { bootstrap } from "./di/bootstrap.ts";
 
-/** Entry point: baca env, rakit dependency, lalu jalankan server HTTP. */
+/** Entry point lokal: baca env, rakit aplikasi, lalu jalankan server HTTP. Di Vercel entry point-nya api/index.js. */
 const env = loadEnv();
-const logger = createLogger({ level: env.LOG_LEVEL, pretty: env.NODE_ENV === "development" });
-const container = createContainer({
-  // Koneksi ke Postgres yang putus dicatat sebagai warning; Express tetap hidup dan membalas 500 sampai Postgres kembali.
-  onDatabaseError: (error) => logger.warn({ err: error }, "Koneksi database terputus"),
-  databaseUrl: env.DATABASE_URL,
-  jwtSecret: env.JWT_SECRET,
-  jwtExpiresIn: env.JWT_EXPIRES_IN,
-  appUrl: env.APP_URL,
-  smtpUrl: env.SMTP_URL,
-  mailFrom: env.MAIL_FROM,
-  onMailError: (error) => logger.error({ err: error }, "Email gagal dikirim"),
-});
-const app = createApp({
-  container,
-  logger,
-  apiPrefix: env.API_PREFIX,
-  trustProxy: env.TRUST_PROXY,
-  corsOrigins: env.CORS_ORIGINS,
-});
+const { app, container, logger } = bootstrap(env);
 
 const server = app.listen(env.PORT, (error) => {
   if (error) {

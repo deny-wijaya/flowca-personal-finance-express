@@ -8,6 +8,11 @@ import { MAX_NOTE_LENGTH, TRANSACTION_TYPES } from "../domain/transaction.ts";
  * Definisi tabel `transactions` dalam TypeScript.
  * File ini sumber kebenaran untuk dua hal: migration SQL (dibuat drizzle-kit)
  * dan tipe hasil query. Kiri = nama properti di TypeScript, argumen pertama = nama kolom di database.
+ *
+ * Semua tabel memakai enableRLS() tanpa policy. Di Supabase, role `anon` dan `authenticated` (dipakai
+ * Data API) otomatis diberi akses ke tabel baru. RLS tanpa policy membuat kedua role itu tidak bisa membaca
+ * atau mengubah satu baris pun. Express login sebagai pemilik tabel, dan pemilik tabel tidak terkena RLS,
+ * jadi query aplikasi tetap jalan. Tabel baru WAJIB ikut memakai enableRLS().
  */
 export const transactionType = pgEnum("transaction_type", TRANSACTION_TYPES);
 
@@ -37,7 +42,7 @@ export const accounts = pgTable(
   },
   // Nama akun unik per user tanpa membedakan huruf besar kecil ("BCA" sama dengan "bca").
   (table) => [uniqueIndex("accounts_user_id_name_idx").on(table.userId, sql`lower(${table.name})`)],
-);
+).enableRLS();
 
 /**
  * Kategori bawaan (user_id NULL, diisi oleh migration 0004) dan kategori kustom milik satu user.
@@ -59,7 +64,7 @@ export const categories = pgTable(
   // Satu user tidak boleh punya dua kategori kustom dengan nama sama (tanpa beda huruf besar kecil)
   // untuk jenis yang sama. Index ini menjaga aturan itu walaupun dua request datang bersamaan.
   (table) => [uniqueIndex("categories_user_id_type_name_idx").on(table.userId, table.type, sql`lower(${table.name})`)],
-);
+).enableRLS();
 
 export const transactions = pgTable(
   "transactions",
@@ -106,7 +111,7 @@ export const transactions = pgTable(
         or (${table.type}::text <> 'transfer' and ${table.categoryId} is not null and ${table.toAccountId} is null)`,
     ),
   ],
-);
+).enableRLS();
 
 /**
  * Anggaran per kategori pengeluaran, berlaku setiap bulan sampai diubah (API-CONTRACT.md bagian 4.10).
@@ -127,5 +132,5 @@ export const budgets = pgTable(
     createdAt: timestamp("created_at", { withTimezone: true, precision: 3 }).notNull().defaultNow(),
   },
   (table) => [primaryKey({ columns: [table.userId, table.categoryId] })],
-);
+).enableRLS();
 

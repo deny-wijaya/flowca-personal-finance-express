@@ -211,7 +211,8 @@ Setiap fase menghasilkan fitur yang berguna untuk frontend dan sekaligus satu to
 | 1. Database | 16-22 Nov 2026 | `PostgresTransactionRepository`, migration tabel `transactions`, Docker Compose untuk Postgres | SQL dasar, migration, ORM atau query builder, index | Selesai |
 | 2. Autentikasi | 23 Nov - 6 Des 2026 | Register, login, middleware auth, `user_id` di transaksi, rate limit login | Hash password, JWT, middleware dengan `req` yang membawa user, otorisasi per data | Selesai |
 | 3. Query lanjutan | 7-13 Des 2026 | Cursor pagination, pencarian `q`, `GET /summary` | Agregasi SQL (`SUM`, `GROUP BY`), pagination cursor vs offset | Selesai |
-| 4. Production | 14-24 Des 2026 | Dockerfile, deploy, OpenAPI docs, monitoring error | Build image, env production, membaca log, dokumentasi API | Belum |
+| 4. Integrasi AI | 14-20 Des 2026 | `POST /quick-entries/parse`: kalimat Catat cepat diubah jadi draf transaksi oleh Claude Haiku 5.5, dengan parser regex sebagai cadangan (rencana: [`PLAN-QUICK-ENTRY-AI.md`](PLAN-QUICK-ENTRY-AI.md)) | Memanggil API eksternal dari backend, structured outputs, validasi output AI, fallback, rate limit per user, eval | Belum |
+| 5. Production | 21-31 Des 2026 | Dockerfile, deploy, OpenAPI docs, monitoring error | Build image, env production, membaca log, dokumentasi API | Belum |
 
 **Definisi selesai setiap fase**
 

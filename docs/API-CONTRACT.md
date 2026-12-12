@@ -57,6 +57,7 @@ Kita memakai cursor, bukan offset (`page=2`), karena data transaksi terus bertam
 |---|---|---|
 | 400 | `VALIDATION_ERROR` | Bentuk request salah (field kurang, tipe salah) atau melanggar aturan bisnis |
 | 400 | `INVALID_JSON` | Body bukan JSON yang valid |
+| 400 | `NO_ACCOUNT` | Catat cepat dipanggil oleh pengguna yang belum punya akun (lihat 4.14) |
 | 400 | `INVALID_RESET_TOKEN` | Token reset password tidak ada, sudah kedaluwarsa, atau sudah dipakai (lihat 4.13) |
 | 401 | `INVALID_CREDENTIALS` | Login dengan email yang tidak terdaftar atau password yang salah (Fase 2) |
 | 401 | `UNAUTHORIZED` | Token tidak ada atau tidak valid (Fase 2) |
@@ -65,10 +66,11 @@ Kita memakai cursor, bukan offset (`page=2`), karena data transaksi terus bertam
 | 409 | `EMAIL_ALREADY_REGISTERED` | Register dengan email yang sudah dipakai akun lain (Fase 2) |
 | 409 | `ACCOUNT_ALREADY_EXISTS` | Membuat akun dengan nama yang sudah dipakai akun lain milik pengguna yang sama (lihat 4.8) |
 | 409 | `CATEGORY_ALREADY_EXISTS` | Membuat kategori dengan nama yang sudah ada untuk jenis yang sama (lihat 4.6) |
-| 413 | `PAYLOAD_TOO_LARGE` | Body lebih dari 100 KB |
+| 413 | `PAYLOAD_TOO_LARGE` | Body lebih dari 100 KB, atau lebih dari 2 MB untuk `POST /quick-entries/receipt` |
 | 422 | `DOMAIN_ERROR` | Aturan bisnis lain yang bukan validasi field |
 | 429 | `TOO_MANY_REQUESTS` | Melewati rate limit (Fase 2) |
 | 500 | `INTERNAL_ERROR` | Error yang tidak terduga |
+| 503 | `AI_UNAVAILABLE` | Baca foto nota tidak bisa dipakai: Claude tidak dipasang atau error, atau kuota harian pengguna habis (lihat 4.15) |
 
 ## 3. Daftar endpoint
 
@@ -90,6 +92,8 @@ Kita memakai cursor, bukan offset (`page=2`), karena data transaksi terus bertam
 | `DELETE` | `/budgets/:category_id` | Wajib | - | Kosong, status `204` |
 | `GET` | `/categories` | Wajib | `type`, `limit`, `cursor`, semua opsional (lihat 4.6) | `CategoryDto[]` dengan `page` |
 | `POST` | `/categories` | Wajib | `{ name, type }` (lihat 4.6) | `CategoryDto`, status `201` |
+| `POST` | `/quick-entries/parse` | Wajib | `{ text }` (lihat 4.14) | `QuickEntryResultDto` |
+| `POST` | `/quick-entries/receipt` | Wajib | `{ image_base64, media_type }` (lihat 4.15) | `ReceiptResultDto` |
 | `POST` | `/auth/register` | Tidak | `{ name, email, password }` | `UserDto`, status `201` (lihat 4.1) |
 | `POST` | `/auth/login` | Tidak | `{ email, password }` | `{ access_token, expires_in }` (lihat 4.2) |
 | `GET` | `/auth/me` | Wajib | - | `UserDto` (lihat 4.3) |
@@ -282,6 +286,8 @@ Login yang gagal (400 atau 401) dibatasi **5 kali per menit per alamat IP penggu
 Response ini juga membawa header `Retry-After` (jumlah detik sampai jatah percobaan dipulihkan) dan header `RateLimit`/`RateLimit-Policy` standar.
 
 **IP pengguna dikirim lewat `X-Forwarded-For`.** Request login ke API dikirim oleh server Next, bukan langsung oleh browser, jadi alamat IP yang dilihat API adalah IP server Next. Supaya batasnya berlaku per pengguna, frontend wajib meneruskan IP browser di header `X-Forwarded-For`. API hanya mempercayai header ini dari alamat yang diizinkan di env `TRUST_PROXY` (bawaannya `loopback`, yaitu server di mesin yang sama). Dari alamat lain, header ini diabaikan supaya tidak bisa dipalsukan.
+
+**Saat deploy di Vercel, IP dikirim lewat `X-Client-Ip` dan `X-Proxy-Secret`.** Vercel selalu menimpa `X-Forwarded-For` dengan IP server Next, dan IP itu berubah-ubah, jadi `TRUST_PROXY` tidak bisa dipakai. Karena itu frontend juga mengirim IP browser di header `X-Client-Ip`, ditambah header `X-Proxy-Secret` berisi rahasia bersama (env `PROXY_SECRET` di API dan `API_PROXY_SECRET` di Next, nilainya harus sama). API memakai `X-Client-Ip` hanya kalau `X-Proxy-Secret` cocok dan isinya alamat IP yang valid. Kalau `PROXY_SECRET` kosong (lokal), kedua header ini diabaikan.
 
 ### 4.3 Profil pengguna yang sedang login (`GET` dan `PATCH /auth/me`)
 
@@ -736,3 +742,94 @@ Status-nya `400`. Frontend menampilkan tampilan "link kedaluwarsa" di layar Rese
 - Kalau berhasil, password diganti, token ditandai sudah dipakai, dan response-nya `204` tanpa body. Frontend lalu menampilkan "Password berhasil diganti" dan tombol ke layar Login. Pengguna tidak otomatis login.
 
 **Sesi lama dikeluarkan.** Saat password diganti, backend mencatat waktunya di kolom `users.password_changed_at`. Setiap endpoint yang wajib login menolak token yang dibuat (`iat`) sebelum waktu itu dengan `401 UNAUTHORIZED` dan pesan "Sesi kamu sudah habis. Silakan masuk lagi." Jadi kalau ada orang lain yang masih login dengan akun itu di perangkat lain, sesinya langsung berakhir. Pengguna sendiri juga perlu login lagi di semua perangkat, sesuai teks "Semua sesi lama sudah dikeluarkan" di layar Reset password.
+
+### 4.14 Catat cepat (`POST /quick-entries/parse`)
+
+Dipakai menu **Catat cepat** (rute `/quick-add`, atau panel kanan di desktop) saat pengguna mengirim kalimat bebas seperti "kopi susu 22 ribu pakai bca". Endpoint ini hanya membaca kalimat dan mengembalikan draf. Tidak ada transaksi yang tersimpan. Frontend menampilkan draf di DraftCard, lalu menyimpan draf yang dikonfirmasi pengguna lewat `POST /transactions` seperti biasa.
+
+Request:
+
+```json
+{ "text": "kopi susu 22 ribu pakai bca, parkir 2rb" }
+```
+
+- `text` wajib, maksimal 200 karakter setelah spasi di awal dan akhir dibuang. Kalau kosong atau terlalu panjang, dibalas `400 VALIDATION_ERROR` dengan pesan di `details.fieldErrors.text`.
+- Kalau pengguna belum punya akun sama sekali, dibalas `400 NO_ACCOUNT` dengan pesan "Kamu belum punya akun. Tambahkan dulu di menu Akun."
+
+Response `200`:
+
+```json
+{
+  "data": {
+    "intent": "transaction",
+    "source": "ai",
+    "drafts": [
+      { "name": "Kopi susu", "type": "expense", "amount": 22000, "category_id": "cat_expense_makanan", "account_id": "acc_8f1c...", "day": "today" },
+      { "name": "Parkir", "type": "expense", "amount": 2000, "category_id": "cat_expense_transportasi", "account_id": "acc_8f1c...", "day": "today" }
+    ]
+  }
+}
+```
+
+### `QuickEntryResultDto`
+
+| Field | Tipe | Keterangan |
+|---|---|---|
+| `intent` | `"transaction"` \| `"need_amount"` \| `"off_topic"` | `transaction`: ada minimal satu draf. `need_amount`: kalimatnya tanpa nominal, `drafts` kosong. `off_topic`: kalimatnya bukan soal transaksi, `drafts` kosong |
+| `source` | `"ai"` \| `"rule"` | `ai`: dibaca Claude. `rule`: dibaca parser regex, yaitu saat Claude tidak dipasang, error, kuota harian pengguna (100 panggilan) habis, atau kalimat tidak punya angka sama sekali |
+| `drafts` | `QuickDraftDto[]` | Maksimal 10 |
+
+### `QuickDraftDto`
+
+| Field | Tipe | Keterangan |
+|---|---|---|
+| `name` | string | Nama singkat transaksi, maksimal 200 karakter. Frontend menyimpannya sebagai `note` |
+| `type` | `"income"` \| `"expense"` | Catat cepat tidak membuat transfer |
+| `amount` | integer | Rupiah, lebih dari 0 |
+| `category_id` | string | Selalu kategori milik pengguna (bawaan atau kustom) dengan jenis yang sama dengan `type` |
+| `account_id` | string | Selalu akun milik pengguna |
+| `day` | `"today"` \| `"yesterday"` | Frontend mengubahnya menjadi `occurred_at` saat menyimpan |
+
+Backend selalu memeriksa ulang hasil Claude sebelum membalas: id kategori atau akun yang tidak valid diganti kategori "Lainnya" dan akun tunai, draf dengan nominal tidak valid dibuang. Jadi frontend boleh langsung memakai `category_id` dan `account_id` untuk `POST /transactions`.
+
+### 4.15 Baca foto nota (`POST /quick-entries/receipt`)
+
+Dipakai menu **Catat cepat** saat pengguna memotret atau memilih foto nota (chip **Foto nota** di HP, atau kotak "Seret foto nota ke sini" di panel desktop). Claude membaca foto dan backend mengembalikan satu draf pengeluaran dengan total nota. Sama seperti 4.14, tidak ada transaksi yang tersimpan. Foto hanya diproses di memori dan tidak disimpan oleh backend.
+
+Request:
+
+```json
+{ "image_base64": "/9j/4AAQSkZJRgABAQ...", "media_type": "image/jpeg" }
+```
+
+- `image_base64` wajib, berisi isi file gambar dalam base64 tanpa awalan `data:image/...;base64,`.
+- `media_type` wajib, salah satu dari `image/jpeg`, `image/png`, atau `image/webp`.
+- Gambar maksimal 1,5 MB setelah di-decode, dan body maksimal 2 MB. Frontend sebaiknya memperkecil foto dulu (sisi terpanjang sekitar 1600 px, JPEG). Gambar yang terlalu besar dibalas `400 VALIDATION_ERROR` dengan pesan di `details.fieldErrors.image_base64`. Body di atas 2 MB dibalas `413 PAYLOAD_TOO_LARGE`.
+- Kalau pengguna belum punya akun, dibalas `400 NO_ACCOUNT` seperti di 4.14.
+- Kalau Claude tidak dipasang, error, atau kuota harian pengguna (20 foto) habis, dibalas `503 AI_UNAVAILABLE`. Tidak ada cadangan tanpa AI untuk gambar, jadi frontend sebaiknya meminta pengguna mengetik totalnya.
+- Maksimal 10 request per menit per alamat IP. Lebih dari itu dibalas `429 TOO_MANY_REQUESTS`.
+
+Response `200`:
+
+```json
+{
+  "data": {
+    "intent": "receipt",
+    "source": "ai",
+    "draft": { "name": "Belanja di Indomaret", "type": "expense", "amount": 87500, "category_id": "cat_expense_belanja", "account_id": "acc_8f1c...", "day": "today" },
+    "note": "3 item terbaca: beras 5 kg, minyak goreng 2 L, sabun cuci. Dibayar dengan QRIS, jadi aku pilih BCA."
+  }
+}
+```
+
+### `ReceiptResultDto`
+
+| Field | Tipe | Keterangan |
+|---|---|---|
+| `intent` | `"receipt"` \| `"not_receipt"` \| `"unreadable"` | `receipt`: nota terbaca dan `draft` terisi. `not_receipt`: foto bukan nota. `unreadable`: foto nota tapi totalnya tidak terbaca |
+| `source` | `"ai"` | Selalu `ai`. Disediakan supaya bentuknya sama dengan `QuickEntryResultDto` |
+| `draft` | `QuickDraftDto` \| `null` | Terisi hanya kalau `intent` bernilai `receipt`. `type` selalu `expense` |
+| `note` | string \| `null` | Ringkasan untuk ditampilkan di bawah draf: item yang terbaca, alasan akun dipilih, tanggal di nota kalau bukan hari ini atau kemarin, dan peringatan kalau jumlah harga item jauh berbeda dari total |
+
+Backend memeriksa ulang hasil Claude dengan aturan yang sama seperti 4.14, jadi `category_id` dan `account_id` di `draft` boleh langsung dipakai untuk `POST /transactions`.
+
