@@ -61,6 +61,25 @@ describe.skipIf(!url)("PostgresUserRepository", () => {
     expect(await repository.findById(created.id)).toEqual({ ...created, passwordHash: "$argon2id$baru", passwordChangedAt: changedAt });
   });
 
+  it("linkGoogle menghubungkan akun, menghapus password, dan hanya berhasil sekali", async () => {
+    const created = await repository.create(rani);
+    expect(created.googleId).toBeNull();
+    const linkedAt = new Date("2026-12-19T10:00:00.123Z");
+
+    const linked = await repository.linkGoogle(created.id, "google-1", linkedAt);
+    expect(linked).toEqual({ ...created, googleId: "google-1", passwordHash: null, passwordChangedAt: linkedAt });
+    expect(await repository.findByGoogleId("google-1")).toEqual(linked);
+    expect(await repository.linkGoogle(created.id, "google-2", linkedAt)).toBeNull();
+    expect(await repository.findByGoogleId("google-2")).toBeNull();
+  });
+
+  it("create menerima user Google tanpa password, dan beberapa user tanpa Google tidak saling bentrok", async () => {
+    const google = await repository.create({ ...rani, passwordHash: null, googleId: "google-1" });
+    expect(google).toMatchObject({ passwordHash: null, googleId: "google-1" });
+    await repository.create({ ...rani, email: "budi@email.com" });
+    await repository.create({ ...rani, email: "sari@email.com" });
+  });
+
   it("findByEmail mengembalikan null untuk email yang tidak terdaftar", async () => {
     expect(await repository.findByEmail("tidak.ada@email.com")).toBeNull();
   });

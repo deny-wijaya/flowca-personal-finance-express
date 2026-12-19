@@ -59,11 +59,13 @@ Kita memakai cursor, bukan offset (`page=2`), karena data transaksi terus bertam
 | 400 | `INVALID_JSON` | Body bukan JSON yang valid |
 | 400 | `NO_ACCOUNT` | Catat cepat dipanggil oleh pengguna yang belum punya akun (lihat 4.14) |
 | 400 | `INVALID_RESET_TOKEN` | Token reset password tidak ada, sudah kedaluwarsa, atau sudah dipakai (lihat 4.13) |
+| 400 | `GOOGLE_SIGN_IN_FAILED` | Kode dari Google tidak berlaku, atau email akun Google belum terverifikasi (lihat 4.16) |
 | 401 | `INVALID_CREDENTIALS` | Login dengan email yang tidak terdaftar atau password yang salah (Fase 2) |
 | 401 | `UNAUTHORIZED` | Token tidak ada atau tidak valid (Fase 2) |
 | 404 | `NOT_FOUND` | Data dengan id tersebut tidak ada |
 | 404 | `ROUTE_NOT_FOUND` | Endpoint tidak ada |
 | 409 | `EMAIL_ALREADY_REGISTERED` | Register dengan email yang sudah dipakai akun lain (Fase 2) |
+| 409 | `GOOGLE_ACCOUNT_MISMATCH` | Email sudah terhubung ke akun Google yang lain (lihat 4.16) |
 | 409 | `ACCOUNT_ALREADY_EXISTS` | Membuat akun dengan nama yang sudah dipakai akun lain milik pengguna yang sama (lihat 4.8) |
 | 409 | `CATEGORY_ALREADY_EXISTS` | Membuat kategori dengan nama yang sudah ada untuk jenis yang sama (lihat 4.6) |
 | 413 | `PAYLOAD_TOO_LARGE` | Body lebih dari 100 KB, atau lebih dari 2 MB untuk `POST /quick-entries/receipt` |
@@ -71,6 +73,7 @@ Kita memakai cursor, bukan offset (`page=2`), karena data transaksi terus bertam
 | 429 | `TOO_MANY_REQUESTS` | Melewati rate limit (Fase 2) |
 | 500 | `INTERNAL_ERROR` | Error yang tidak terduga |
 | 503 | `AI_UNAVAILABLE` | Baca foto nota tidak bisa dipakai: Claude tidak dipasang atau error, atau kuota harian pengguna habis (lihat 4.15) |
+| 503 | `GOOGLE_UNAVAILABLE` | Masuk dengan Google belum dikonfigurasi, atau Google tidak bisa dihubungi (lihat 4.16) |
 
 ## 3. Daftar endpoint
 
@@ -96,6 +99,8 @@ Kita memakai cursor, bukan offset (`page=2`), karena data transaksi terus bertam
 | `POST` | `/quick-entries/receipt` | Wajib | `{ image_base64, media_type }` (lihat 4.15) | `ReceiptResultDto` |
 | `POST` | `/auth/register` | Tidak | `{ name, email, password }` | `UserDto`, status `201` (lihat 4.1) |
 | `POST` | `/auth/login` | Tidak | `{ email, password }` | `{ access_token, expires_in }` (lihat 4.2) |
+| `POST` | `/auth/google/start` | Tidak | - | `{ authorization_url, state, code_verifier }` (lihat 4.16) |
+| `POST` | `/auth/google` | Tidak | `{ code, code_verifier }` (lihat 4.16) | `{ access_token, expires_in, is_new_user }` |
 | `GET` | `/auth/me` | Wajib | - | `UserDto` (lihat 4.3) |
 | `PATCH` | `/auth/me` | Wajib | `{ name }` (lihat 4.3) | `UserDto` |
 | `POST` | `/auth/password-reset/request` | Tidak | `{ email }` (lihat 4.13) | Kosong, status `202` |
@@ -191,6 +196,7 @@ Dipanggil oleh `registerAction` di frontend saat pengguna menekan tombol **Dafta
     "id": "usr_6b1c2f0e-3a51-4d0c-9a8e-1f2b3c4d5e6f",
     "name": "Rani Putri",
     "email": "rani@email.com",
+    "google_connected": false,
     "created_at": "2026-11-21T03:00:00.000Z"
   }
 }
@@ -301,12 +307,13 @@ Dipakai frontend untuk menampilkan nama dan email di kartu profil, dan untuk mem
     "id": "usr_6b1c2f0e-3a51-4d0c-9a8e-1f2b3c4d5e6f",
     "name": "Rani Putri",
     "email": "rani@email.com",
+    "google_connected": false,
     "created_at": "2026-11-21T03:00:00.000Z"
   }
 }
 ```
 
-Bentuknya sama dengan `UserDto` di bagian 4.1.
+Bentuknya sama dengan `UserDto` di bagian 4.1. `google_connected` bernilai `true` kalau akun sudah terhubung ke Google (4.16), dan dipakai untuk label "Masuk via Google" di kartu profil.
 
 **Gagal: `401 UNAUTHORIZED`**
 
@@ -833,3 +840,54 @@ Response `200`:
 
 Backend memeriksa ulang hasil Claude dengan aturan yang sama seperti 4.14, jadi `category_id` dan `account_id` di `draft` boleh langsung dipakai untuk `POST /transactions`.
 
+### 4.16 Masuk dengan Google (`/auth/google/*`)
+
+Dipakai oleh tombol **Lanjutkan dengan Google** di layar Login dan Daftar, serta layar `/auth/callback`. Kedua endpoint tidak butuh login dan hanya dipanggil oleh server Next, bukan oleh browser.
+
+1. Tombol ditekan. Server Next memanggil `start`, menyimpan `state` dan `code_verifier` di cookie httpOnly, lalu mengarahkan browser ke `authorization_url`.
+2. Pengguna menyetujui di halaman Google. Google mengarahkan browser ke `${APP_URL}/auth/callback?code=...&state=...`.
+3. Server Next **wajib** memastikan `state` di URL sama dengan yang ada di cookie, lalu mengirim `code` dan `code_verifier` ke `POST /auth/google`.
+
+**`POST /auth/google/start`** tanpa body, dibalas `200`:
+
+```json
+{
+  "data": {
+    "authorization_url": "https://accounts.google.com/o/oauth2/v2/auth?client_id=...",
+    "state": "q3Vh0m1x9yZ...",
+    "code_verifier": "Zk81bWcPq..."
+  }
+}
+```
+
+- `state` mencegah orang lain menyelipkan `code` miliknya ke browser pengguna (login CSRF).
+- `code_verifier` adalah bagian dari PKCE. Google hanya menerima hash-nya di `authorization_url`, jadi `code` yang dicuri tidak bisa ditukar tanpa nilai ini.
+
+**`POST /auth/google`**
+
+```json
+{ "code": "4/0Ab...", "code_verifier": "Zk81bWcPq..." }
+```
+
+Backend menukar `code` dengan ID token, lalu memeriksa tanda tangan, penerbit, penerima, dan masa berlakunya. Balasannya `200`:
+
+```json
+{ "data": { "access_token": "eyJ...", "expires_in": 86400, "is_new_user": true } }
+```
+
+`access_token` sama dengan token dari `POST /auth/login`. `is_new_user` bernilai `true` kalau akun baru saja dibuat, supaya frontend membuka onboarding.
+
+Akun dicari dengan urutan ini:
+
+1. **ID akun Google sudah dikenal:** pengguna masuk ke akun itu, walaupun email Google-nya sudah berganti.
+2. **Email sudah terdaftar tapi belum terhubung ke Google:** akun dihubungkan, password lama dihapus, dan semua sesi lama dikeluarkan. Register tidak memverifikasi email, jadi password itu mungkin dibuat orang lain yang mendaftar memakai email pengguna. Untuk memakai password lagi, pengguna membuat yang baru lewat Lupa password (4.13).
+3. **Email belum terdaftar:** akun baru dibuat tanpa password. Waktu persetujuan Syarat Layanan dicatat saat itu, karena teks persetujuan tampil di bawah tombol Google.
+
+| Keadaan | Balasan |
+|---|---|
+| `code` salah, kedaluwarsa, atau sudah dipakai, atau email Google belum terverifikasi | `400 GOOGLE_SIGN_IN_FAILED` |
+| Email sudah terhubung ke akun Google lain | `409 GOOGLE_ACCOUNT_MISMATCH` |
+| 5 percobaan gagal per menit per IP, dihitung bersama login (4.2) | `429 TOO_MANY_REQUESTS` |
+| `GOOGLE_CLIENT_ID` kosong, atau Google tidak bisa dihubungi | `503 GOOGLE_UNAVAILABLE` |
+
+Login dengan password ke akun yang tidak punya password dibalas `401 INVALID_CREDENTIALS`, sama seperti password salah.

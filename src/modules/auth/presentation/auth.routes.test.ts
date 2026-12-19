@@ -8,6 +8,8 @@ import { InMemoryBudgetRepository } from "../../transaction/infrastructure/in-me
 import { InMemoryAccountRepository } from "../../transaction/infrastructure/in-memory-account-repository.ts";
 import { InMemoryCategoryRepository } from "../../transaction/infrastructure/in-memory-category-repository.ts";
 import { InMemoryTransactionRepository } from "../../transaction/infrastructure/in-memory-transaction-repository.ts";
+import { createHash } from "node:crypto";
+import { GoogleSignInFailedError, type GoogleIdentity, type GoogleIdentityProvider } from "../domain/google-sign-in.ts";
 import { InMemoryUserRepository } from "../infrastructure/in-memory-user-repository.ts";
 import { InMemoryPasswordResetTokenRepository } from "../infrastructure/in-memory-password-reset-token-repository.ts";
 import { InMemoryMailer } from "../infrastructure/in-memory-mailer.ts";
@@ -45,6 +47,7 @@ describe("POST /api/v1/auth/register", () => {
       id: expect.stringMatching(/^usr_/),
       name: "Rani Putri",
       email: "rani@email.com",
+      google_connected: false,
       created_at: expect.any(String),
     });
     expect(JSON.stringify(res.body)).not.toContain("rahasia123");
@@ -458,5 +461,138 @@ describe("Lupa dan reset password", () => {
       const relogin = await request(ctx.app).post("/api/v1/auth/login").send({ email: "rani@email.com", password: "passwordBaru99" }).expect(200);
       await request(ctx.app).get("/api/v1/auth/me").set("Authorization", `Bearer ${relogin.body.data.access_token}`).expect(200);
     });
+  });
+});
+
+/** Masuk dengan Google (API-CONTRACT.md bagian 4.16). Google diganti versi palsu: setiap `code` punya identitas sendiri. */
+function buildGoogleApp(options: { configured?: boolean } = {}) {
+  const identities = new Map<string, GoogleIdentity>();
+  const google: GoogleIdentityProvider = {
+    authorizationUrl: ({ state, codeChallenge }) => `https://google.test/auth?state=${state}&code_challenge=${codeChallenge}`,
+    exchangeCode: async ({ code }) => {
+      const identity = identities.get(code);
+      if (!identity) throw new GoogleSignInFailedError();
+      return identity;
+    },
+  };
+  const users = new InMemoryUserRepository();
+  const mailer = new InMemoryMailer();
+  const container = createContainer({
+    transactionRepository: new InMemoryTransactionRepository(),
+    categoryRepository: new InMemoryCategoryRepository(),
+    accountRepository: new InMemoryAccountRepository(),
+    budgetRepository: new InMemoryBudgetRepository(),
+    userRepository: users,
+    passwordResetTokenRepository: new InMemoryPasswordResetTokenRepository(),
+    mailer,
+    jwtSecret: JWT_SECRET,
+    google: options.configured === false ? null : google,
+  });
+  const app = createApp({ container, logger: pino({ level: "silent" }), apiPrefix: "/api/v1", corsOrigins: [] });
+  return { app, identities, users, mailer };
+}
+
+describe("Masuk dengan Google", () => {
+  const raniGoogle: GoogleIdentity = { googleId: "google-rani", email: "Rani@Email.com", emailVerified: true, name: "Rani Google" };
+  const VERIFIER = "v".repeat(43);
+  let ctx: ReturnType<typeof buildGoogleApp>;
+
+  const signIn = (code: string) => request(ctx.app).post("/api/v1/auth/google").send({ code, code_verifier: VERIFIER });
+  const login = (password: string) => request(ctx.app).post("/api/v1/auth/login").send({ email: "rani@email.com", password });
+  const me = (token: string) => request(ctx.app).get("/api/v1/auth/me").set("Authorization", `Bearer ${token}`);
+
+  beforeEach(() => {
+    ctx = buildGoogleApp();
+    ctx.identities.set("kode-rani", raniGoogle);
+  });
+
+  it("start memberi nilai acak baru setiap kali, dan challenge di URL adalah hash dari code_verifier", async () => {
+    const first = await request(ctx.app).post("/api/v1/auth/google/start").expect(200);
+    const second = await request(ctx.app).post("/api/v1/auth/google/start").expect(200);
+    const { authorization_url, state, code_verifier } = first.body.data;
+
+    const params = new URL(authorization_url).searchParams;
+    expect(params.get("state")).toBe(state);
+    expect(params.get("code_challenge")).toBe(createHash("sha256").update(code_verifier).digest("base64url"));
+    expect(authorization_url).not.toContain(code_verifier);
+    expect(first.headers["cache-control"]).toBe("no-store");
+    expect(second.body.data.state).not.toBe(state);
+    expect(second.body.data.code_verifier).not.toBe(code_verifier);
+  });
+
+  it("user baru: akun dibuat, syarat layanan dicatat, dan login kedua masuk ke akun yang sama", async () => {
+    const first = await signIn("kode-rani").expect(200);
+    expect(first.body.data).toEqual({ access_token: expect.any(String), expires_in: 86_400, is_new_user: true });
+    const profile = (await me(first.body.data.access_token).expect(200)).body.data;
+    expect(profile).toMatchObject({ name: "Rani Google", email: "rani@email.com", google_connected: true });
+    expect((await ctx.users.findById(profile.id))?.termsAcceptedAt).toBeInstanceOf(Date);
+
+    // Email di akun Google berganti, tapi ID-nya sama.
+    ctx.identities.set("kode-kedua", { ...raniGoogle, email: "rani.baru@email.com" });
+    const second = await signIn("kode-kedua").expect(200);
+    expect(second.body.data.is_new_user).toBe(false);
+    expect((await me(second.body.data.access_token).expect(200)).body.data.id).toBe(profile.id);
+  });
+
+  it("akun Google tanpa password tidak bisa dimasuki lewat form login, termasuk dengan password palsu internal", async () => {
+    await signIn("kode-rani").expect(200);
+    for (const password of ["rahasia123", "password-palsu-untuk-menyamakan-waktu"]) {
+      expect((await login(password).expect(401)).body.error.code).toBe("INVALID_CREDENTIALS");
+    }
+  });
+
+  it("email yang sudah terdaftar dihubungkan: password lama dan sesi lama tidak berlaku lagi", async () => {
+    const registered = (await request(ctx.app).post("/api/v1/auth/register").send(rani).expect(201)).body.data;
+    const oldToken = await new SignJWT()
+      .setProtectedHeader({ alg: "HS256" })
+      .setSubject(registered.id)
+      .setIssuedAt(Math.floor(Date.now() / 1000) - 60)
+      .setExpirationTime("1h")
+      .sign(new TextEncoder().encode(JWT_SECRET));
+    await me(oldToken).expect(200);
+
+    const res = await signIn("kode-rani").expect(200);
+    expect(res.body.data.is_new_user).toBe(false);
+    const profile = (await me(res.body.data.access_token).expect(200)).body.data;
+    expect(profile).toMatchObject({ id: registered.id, name: "Rani Putri", google_connected: true });
+
+    await login("rahasia123").expect(401);
+    await me(oldToken).expect(401);
+  });
+
+  it("setelah terhubung, password baru bisa dibuat lewat Lupa password dan Google tetap berlaku", async () => {
+    await signIn("kode-rani").expect(200);
+    await request(ctx.app).post("/api/v1/auth/password-reset/request").send({ email: "rani@email.com" }).expect(202);
+    const token = ctx.mailer.lastResetToken("rani@email.com");
+    await request(ctx.app).post("/api/v1/auth/password-reset/confirm").send({ token, password: "passwordBaru99" }).expect(204);
+
+    await login("passwordBaru99").expect(200);
+    await signIn("kode-rani").expect(200);
+  });
+
+  it("email Google yang belum terverifikasi ditolak, dan akun yang sudah ada tidak berubah", async () => {
+    await request(ctx.app).post("/api/v1/auth/register").send(rani).expect(201);
+    ctx.identities.set("kode-palsu", { ...raniGoogle, emailVerified: false });
+    expect((await signIn("kode-palsu").expect(400)).body.error.code).toBe("GOOGLE_SIGN_IN_FAILED");
+    await login("rahasia123").expect(200);
+  });
+
+  it("akun Google lain dengan email yang sama ditolak dengan 409", async () => {
+    await signIn("kode-rani").expect(200);
+    ctx.identities.set("kode-lain", { ...raniGoogle, googleId: "google-orang-lain" });
+    expect((await signIn("kode-lain").expect(409)).body.error.code).toBe("GOOGLE_ACCOUNT_MISMATCH");
+  });
+
+  it("body yang tidak lengkap dan code yang salah dibalas 400, lalu 429 setelah 5 kali gagal", async () => {
+    const empty = await request(ctx.app).post("/api/v1/auth/google").send({}).expect(400);
+    expect(Object.keys(empty.body.error.details.fieldErrors).sort()).toEqual(["code", "code_verifier"]);
+    for (let i = 0; i < 4; i++) expect((await signIn("kode-salah").expect(400)).body.error.code).toBe("GOOGLE_SIGN_IN_FAILED");
+    await signIn("kode-salah").expect(429);
+  });
+
+  it("503 GOOGLE_UNAVAILABLE kalau kredensial Google kosong", async () => {
+    ctx = buildGoogleApp({ configured: false });
+    expect((await request(ctx.app).post("/api/v1/auth/google/start").expect(503)).body.error.code).toBe("GOOGLE_UNAVAILABLE");
+    expect((await signIn("kode-rani").expect(503)).body.error.code).toBe("GOOGLE_UNAVAILABLE");
   });
 });

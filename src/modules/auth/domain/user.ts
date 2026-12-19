@@ -17,17 +17,19 @@ export type User = {
   name: string;
   /** Selalu huruf kecil, lihat `normalizeEmail`. */
   email: string;
-  /** Hasil hash argon2, bukan password asli. Tidak pernah dikirim ke response. */
-  passwordHash: string;
+  /** Hasil hash argon2, bukan password asli. Tidak pernah dikirim ke response. null kalau hanya bisa masuk lewat Google. */
+  passwordHash: string | null;
+  /** ID akun Google (`sub` di ID token). null kalau belum terhubung. Dipakai sebagai kunci, karena email Google bisa berganti. */
+  googleId: string | null;
   createdAt: Date;
   /** Waktu menyetujui Syarat Layanan saat Daftar. null untuk user lama yang mendaftar sebelum ini dicatat. */
   termsAcceptedAt: Date | null;
-  /** Waktu password terakhir diganti lewat reset password. null kalau belum pernah diganti. */
+  /** Waktu password terakhir diganti lewat reset password, atau dihapus saat akun dihubungkan ke Google. null kalau belum pernah. */
   passwordChangedAt: Date | null;
 };
 
 /** Data yang disimpan repository saat register. Id dan createdAt diisi oleh repository. */
-export type NewUser = Pick<User, "name" | "email" | "passwordHash"> & { termsAcceptedAt: Date };
+export type NewUser = Pick<User, "name" | "email" | "passwordHash"> & { termsAcceptedAt: Date; googleId?: string | null };
 
 /**
  * True kalau token login dibuat sebelum password terakhir diganti, jadi sesinya harus dianggap habis.

@@ -19,13 +19,15 @@ export class LoginUser {
   async execute(input: { email: string; password: string }): Promise<AccessToken> {
     const user = await this.#users.findByEmail(normalizeEmail(input.email));
 
-    // Kalau email tidak terdaftar, tetap jalankan verify ke hash palsu.
+    // Kalau email tidak terdaftar (atau akunnya tidak punya password), tetap jalankan verify ke hash palsu.
     // Tanpa ini, respons untuk email tidak terdaftar jauh lebih cepat (tanpa argon2),
     // sehingga penyerang bisa menebak email mana yang terdaftar dari waktu responsnya.
     const hash = user?.passwordHash ?? (await this.#getDummyHash());
     const passwordMatches = await this.#hasher.verify(hash, input.password);
 
-    if (!user || !passwordMatches) throw new InvalidCredentialsError();
+    // `passwordHash` diperiksa lagi: akun Google tanpa password tadi dicocokkan dengan hash palsu, jadi tanpa
+    // pemeriksaan ini siapa pun yang tahu password palsu di bawah bisa masuk ke akun itu.
+    if (!user?.passwordHash || !passwordMatches) throw new InvalidCredentialsError();
     return this.#tokens.issue(user.id);
   }
 
