@@ -43,6 +43,16 @@ const envSchema = z.object({
   SMTP_URL: z.string().regex(/^smtps?:\/\//, "SMTP_URL harus diawali smtp:// atau smtps://").default("smtp://localhost:1025"),
   // Nama dan alamat pengirim email.
   MAIL_FROM: z.string().min(1).default("Flowca <no-reply@flowca.local>"),
+  // Kredensial OAuth dari Google Cloud Console. Boleh kosong: tombol Google lalu dibalas 503.
+  // Redirect URI yang didaftarkan di sana harus `${APP_URL}/auth/callback`.
+  GOOGLE_CLIENT_ID: z
+    .string()
+    .optional()
+    .transform((value) => value?.trim() || undefined),
+  GOOGLE_CLIENT_SECRET: z
+    .string()
+    .optional()
+    .transform((value) => value?.trim() || undefined),
   // Key Claude API untuk Catat cepat. Boleh kosong: Catat cepat lalu memakai parser regex saja, tanpa biaya.
   // Jangan pernah dikirim ke frontend.
   ANTHROPIC_API_KEY: z
@@ -55,6 +65,9 @@ const envSchema = z.object({
   QUICK_ENTRY_DAILY_LIMIT: z.coerce.number().int().positive().default(100),
   // Batas foto nota yang dibaca Claude per user per hari (PLAN-RECEIPT-AI.md). Setelah habis, endpoint membalas 503.
   RECEIPT_DAILY_LIMIT: z.coerce.number().int().positive().default(20),
+}).refine((env) => Boolean(env.GOOGLE_CLIENT_ID) === Boolean(env.GOOGLE_CLIENT_SECRET), {
+  path: ["GOOGLE_CLIENT_SECRET"],
+  message: "GOOGLE_CLIENT_ID dan GOOGLE_CLIENT_SECRET harus diisi berdua atau dikosongkan berdua",
 });
 
 export type Env = z.infer<typeof envSchema>;

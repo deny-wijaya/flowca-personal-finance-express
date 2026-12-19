@@ -14,10 +14,14 @@ export class InMemoryUserRepository implements UserRepository {
     return this.#rows.get(id) ?? null;
   }
 
+  async findByGoogleId(googleId: string): Promise<User | null> {
+    return [...this.#rows.values()].find((user) => user.googleId === googleId) ?? null;
+  }
+
   async create(input: NewUser): Promise<User> {
     // Meniru unique constraint di Postgres.
     if (await this.findByEmail(input.email)) throw new EmailAlreadyRegisteredError();
-    const user: User = { ...input, id: `usr_${randomUUID()}`, createdAt: new Date(), passwordChangedAt: null };
+    const user: User = { ...input, googleId: input.googleId ?? null, id: `usr_${randomUUID()}`, createdAt: new Date(), passwordChangedAt: null };
     this.#rows.set(user.id, user);
     return user;
   }
@@ -26,6 +30,14 @@ export class InMemoryUserRepository implements UserRepository {
     const user = this.#rows.get(id);
     if (!user) return null;
     const updated = { ...user, name };
+    this.#rows.set(id, updated);
+    return updated;
+  }
+
+  async linkGoogle(id: string, googleId: string, linkedAt: Date): Promise<User | null> {
+    const user = this.#rows.get(id);
+    if (!user || user.googleId) return null;
+    const updated = { ...user, googleId, passwordHash: null, passwordChangedAt: linkedAt };
     this.#rows.set(id, updated);
     return updated;
   }

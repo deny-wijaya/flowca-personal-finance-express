@@ -61,6 +61,15 @@ export const passwordResetConfirmBodySchema = z.object({
   password: z.string({ message: "Password wajib diisi" }),
 });
 
+/** Body POST /auth/google (API-CONTRACT.md bagian 4.16). Batas panjang hanya menolak isian yang jelas salah. */
+export const googleSignInBodySchema = z.object({
+  code: z.string({ message: "Kode Google wajib diisi" }).min(1, "Kode Google wajib diisi").max(2048, "Kode Google tidak valid"),
+  code_verifier: z
+    .string({ message: "Code verifier wajib diisi" })
+    .min(43, "Code verifier tidak valid")
+    .max(128, "Code verifier tidak valid"),
+});
+
 export function toAccessTokenDto(accessToken: AccessToken) {
   return { access_token: accessToken.token, expires_in: accessToken.expiresIn };
 }
@@ -71,6 +80,7 @@ export function toUserDto(user: User) {
     id: user.id,
     name: user.name,
     email: user.email,
+    google_connected: user.googleId !== null,
     created_at: user.createdAt.toISOString(),
   };
 }

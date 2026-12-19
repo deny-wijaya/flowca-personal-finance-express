@@ -2,11 +2,13 @@ import type { RequestHandler } from "express";
 import { authOf } from "../../../shared/http/middlewares/require-auth.ts";
 import { parseRequest } from "../../../shared/http/validate.ts";
 import type { GetCurrentUser } from "../application/get-current-user.ts";
+import type { SignInWithGoogle, StartGoogleSignIn } from "../application/google-sign-in.ts";
 import type { LoginUser } from "../application/login-user.ts";
 import type { RequestPasswordReset, ResetPassword, VerifyResetToken } from "../application/password-reset.ts";
 import type { RegisterUser } from "../application/register-user.ts";
 import type { UpdateProfile } from "../application/update-profile.ts";
 import {
+  googleSignInBodySchema,
   loginBodySchema,
   passwordResetConfirmBodySchema,
   passwordResetRequestBodySchema,
@@ -25,6 +27,8 @@ export type AuthUseCases = {
   requestPasswordReset: RequestPasswordReset;
   verifyResetToken: VerifyResetToken;
   resetPassword: ResetPassword;
+  startGoogleSignIn: StartGoogleSignIn;
+  signInWithGoogle: SignInWithGoogle;
 };
 
 /**
@@ -77,7 +81,21 @@ export function createAuthController(useCases: AuthUseCases) {
     res.status(204).end();
   };
 
-  return { register, login, me, updateMe, requestPasswordReset, verifyResetToken, confirmPasswordReset };
+  /** Response berisi nilai sekali pakai, jadi tidak boleh disimpan cache mana pun. */
+  const startGoogle: RequestHandler = (_req, res) => {
+    const attempt = useCases.startGoogleSignIn.execute();
+    res.set("Cache-Control", "no-store").json({
+      data: { authorization_url: attempt.authorizationUrl, state: attempt.state, code_verifier: attempt.codeVerifier },
+    });
+  };
+
+  const signInWithGoogle: RequestHandler = async (req, res) => {
+    const body = parseRequest(googleSignInBodySchema, req.body);
+    const result = await useCases.signInWithGoogle.execute({ code: body.code, codeVerifier: body.code_verifier });
+    res.json({ data: { ...toAccessTokenDto(result), is_new_user: result.isNewUser } });
+  };
+
+  return { startGoogle, signInWithGoogle, register, login, me, updateMe, requestPasswordReset, verifyResetToken, confirmPasswordReset };
 }
 
 export type AuthController = ReturnType<typeof createAuthController>;

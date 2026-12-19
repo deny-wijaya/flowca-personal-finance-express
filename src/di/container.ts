@@ -1,5 +1,7 @@
 import { AuthenticateToken } from "../modules/auth/application/authenticate-token.ts";
 import { RequestPasswordReset, ResetPassword, VerifyResetToken } from "../modules/auth/application/password-reset.ts";
+import { SignInWithGoogle, StartGoogleSignIn } from "../modules/auth/application/google-sign-in.ts";
+import type { GoogleIdentityProvider } from "../modules/auth/domain/google-sign-in.ts";
 import type { Mailer } from "../modules/auth/domain/mailer.ts";
 import type { PasswordResetTokenRepository } from "../modules/auth/domain/password-reset-token-repository.ts";
 import { GetCurrentUser } from "../modules/auth/application/get-current-user.ts";
@@ -11,6 +13,7 @@ import type { TokenIssuer } from "../modules/auth/domain/token-issuer.ts";
 import type { TokenVerifier } from "../modules/auth/domain/token-verifier.ts";
 import type { UserRepository } from "../modules/auth/domain/user-repository.ts";
 import { Argon2PasswordHasher } from "../modules/auth/infrastructure/argon2-password-hasher.ts";
+import { GoogleOAuthClient } from "../modules/auth/infrastructure/google-oauth-client.ts";
 import { JoseTokenIssuer } from "../modules/auth/infrastructure/jose-token-issuer.ts";
 import { JoseTokenVerifier } from "../modules/auth/infrastructure/jose-token-verifier.ts";
 import { PostgresPasswordResetTokenRepository } from "../modules/auth/infrastructure/postgres-password-reset-token-repository.ts";
@@ -92,6 +95,15 @@ export type ContainerOverrides = {
   /** Alamat frontend untuk link di email reset password. Bawaannya http://localhost:3200. */
   appUrl?: string;
   /**
+   * Masuk dengan Google. Kalau tidak diberikan, dibuat GoogleOAuthClient dari `googleClientId` dan
+   * `googleClientSecret`. Kalau keduanya kosong, nilainya null dan endpoint-nya membalas 503 GOOGLE_UNAVAILABLE.
+   */
+  google?: GoogleIdentityProvider | null;
+  googleClientId?: string;
+  googleClientSecret?: string;
+  /** Dipanggil saat Google tidak bisa dihubungi atau kredensialnya salah. main.ts mengisinya dengan logger. */
+  onGoogleError?: (error: unknown) => void;
+  /**
    * Interpreter AI Catat cepat. Kalau tidak diberikan, dibuat ClaudeQuickEntryInterpreter dari
    * `anthropicApiKey`. Kalau key-nya juga kosong, Catat cepat hanya memakai regex (null).
    */
@@ -139,6 +151,8 @@ export function createContainer(overrides: ContainerOverrides = {}) {
   const tokenIssuer = overrides.tokenIssuer ?? createTokenIssuer(overrides);
   const tokenVerifier = overrides.tokenVerifier ?? new JoseTokenVerifier({ secret: requireJwtSecret(overrides) });
 
+  const google = overrides.google !== undefined ? overrides.google : createGoogle(overrides, appUrl);
+
   const transactionController = createTransactionController({
     listTransactions: new ListTransactions(transactionRepository),
     createTransaction: new CreateTransaction(transactionRepository, categoryRepository, accountRepository, clock),
@@ -174,6 +188,8 @@ export function createContainer(overrides: ContainerOverrides = {}) {
     requestPasswordReset: new RequestPasswordReset(userRepository, passwordResetTokenRepository, mailer, clock, appUrl),
     verifyResetToken: new VerifyResetToken(userRepository, passwordResetTokenRepository, clock),
     resetPassword: new ResetPassword(userRepository, passwordResetTokenRepository, passwordHasher, clock),
+    startGoogleSignIn: new StartGoogleSignIn(google),
+    signInWithGoogle: new SignInWithGoogle(google, userRepository, tokenIssuer, clock),
   });
   const authenticateToken = new AuthenticateToken(tokenVerifier, userRepository);
 
@@ -227,6 +243,16 @@ function createReceiptAi({ anthropicApiKey, quickEntryModel }: ContainerOverride
   // dan user memang sedang menunggu bubble "Membaca nota…".
   const client = new Anthropic({ apiKey: anthropicApiKey, timeout: 20_000, maxRetries: 1 });
   return new ClaudeReceiptInterpreter({ client, model: quickEntryModel ?? "claude-haiku-5-5" });
+}
+
+function createGoogle({ googleClientId, googleClientSecret, onGoogleError }: ContainerOverrides, appUrl: string): GoogleIdentityProvider | null {
+  if (!googleClientId || !googleClientSecret) return null;
+  return new GoogleOAuthClient({
+    clientId: googleClientId,
+    clientSecret: googleClientSecret,
+    redirectUri: new URL("/auth/callback", appUrl).toString(),
+    onError: onGoogleError ?? ((error) => console.error("Masuk dengan Google gagal", error)),
+  });
 }
 
 function createTokenIssuer(overrides: ContainerOverrides): TokenIssuer {
