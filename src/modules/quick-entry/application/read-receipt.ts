@@ -109,7 +109,7 @@ export function buildReceiptResult(scan: ReceiptScan, context: QuickEntryContext
 
   const sentences = [
     itemsSentence(items.map((item) => item.name)),
-    mismatchSentence(items, draft.amount),
+    mismatchSentence(items, scan, draft.amount),
     receiptDate && receiptDate !== today && receiptDate !== yesterday
       ? `Tanggal di nota ${formatDate(receiptDate)}, jadi ubah tanggalnya lewat Ubah kalau perlu.`
       : undefined,
@@ -127,14 +127,23 @@ function itemsSentence(names: string[]): string | undefined {
 }
 
 /**
- * Nota sering memuat diskon, pajak, atau item yang terpotong, jadi jumlah item tidak harus sama dengan total.
- * Selisih di atas 10% disebut supaya user mengecek ulang sebelum menyimpan.
+ * Peringatan kalau jumlah harga item tidak cocok dengan total, supaya user mengecek ulang sebelum menyimpan.
+ * Pajak dan service kadang sudah termasuk di harga item, dan harga item kadang sudah dipotong diskon. Nota jarang
+ * menjelaskannya, jadi semua kemungkinan dicoba dan peringatan hanya muncul kalau tidak ada yang cocok.
+ * Toleransi 10% untuk pembulatan atau item yang tidak terbaca.
  */
-function mismatchSentence(items: { amount: number }[], total: number): string | undefined {
+function mismatchSentence(
+  items: { amount: number }[],
+  { discount, tax, service }: Pick<ReceiptScan, "discount" | "tax" | "service">,
+  total: number,
+): string | undefined {
   const amounts = items.map((item) => item.amount).filter((amount) => Number.isInteger(amount) && amount > 0);
   if (amounts.length === 0) return undefined;
   const sum = amounts.reduce((acc, amount) => acc + amount, 0);
-  if (Math.abs(sum - total) <= total * 0.1) return undefined;
+  // Diskon bisa tertulis "-5.000" atau "5.000", jadi tandanya diabaikan.
+  const adjustments = [-Math.abs(discount ?? 0), Math.abs(tax ?? 0), Math.abs(service ?? 0)];
+  const candidates = adjustments.reduce((sums, value) => [...sums, ...sums.map((candidate) => candidate + value)], [sum]);
+  if (candidates.some((candidate) => Math.abs(candidate - total) <= total * 0.1)) return undefined;
   return `Jumlah harga item (${formatRupiah(sum)}) berbeda dari total nota (${formatRupiah(total)}), jadi cek lagi sebelum menyimpan.`;
 }
 

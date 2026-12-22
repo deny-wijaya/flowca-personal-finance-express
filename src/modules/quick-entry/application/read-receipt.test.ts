@@ -28,6 +28,9 @@ function indomaret(overrides: Partial<ReceiptScan> = {}): ReceiptScan {
     intent: "receipt",
     merchant: "Indomaret",
     total: 87_500,
+    discount: null,
+    tax: null,
+    service: null,
     receiptDate: "2026-12-14",
     paymentHint: "QRIS",
     categoryId: "cat_expense_belanja",
@@ -114,6 +117,28 @@ describe("ReadReceipt", () => {
     const { note } = await useCase().execute(RANI, image);
     expect(note).toContain("5 item terbaca: Teh, Roti, Susu, dan 2 lainnya.");
     expect(note).toContain("Jumlah harga item (Rp 50.000) berbeda dari total nota (Rp 150.000)");
+  });
+
+  // Angka dari struk asli di eval-data/receipts/.
+  it.each<[string, Partial<ReceiptScan>, number[]]>([
+    ["pajak dan service ditambahkan (Paya)", { total: 36_800, service: 1_600, tax: 3_200 }, [32_000]],
+    ["diskon dikurangi, PPN sudah termasuk (Alfamart)", { total: 23_900, discount: 5_000, tax: 2_814 }, [28_900]],
+    ["diskon ditulis negatif", { total: 23_900, discount: -5_000 }, [28_900]],
+    ["harga sebelum diskon (Natalia)", { total: 149_100, discount: 28_900 }, [150_500, 27_500]],
+    ["harga sesudah diskon (Natalia)", { total: 149_100, discount: 28_900 }, [127_925, 21_175]],
+    ["pajak sudah termasuk (Fore)", { total: 23_000, tax: 2_091 }, [23_000]],
+  ])("tidak memperingatkan selisih yang wajar: %s", async (_label, overrides, amounts) => {
+    ai.result = indomaret({ ...overrides, items: amounts.map((amount, index) => ({ name: `Item ${index + 1}`, amount })) });
+    const { draft, note } = await useCase().execute(RANI, image);
+    expect(note).not.toContain("berbeda dari total nota");
+    expect(draft?.amount).toBe(overrides.total);
+  });
+
+  it("tetap memperingatkan kalau diskon, pajak, dan service tidak menjelaskan selisihnya", async () => {
+    // Struk Paya dengan total 36.800 yang salah terbaca menjadi 86.800.
+    ai.result = indomaret({ total: 86_800, service: 1_600, tax: 3_200, items: [{ name: "Americano", amount: 32_000 }] });
+    const { note } = await useCase().execute(RANI, image);
+    expect(note).toContain("Jumlah harga item (Rp 32.000) berbeda dari total nota (Rp 86.800)");
   });
 
   it("membalas AI_UNAVAILABLE kalau AI tidak dipasang, error, atau kuota harian habis", async () => {

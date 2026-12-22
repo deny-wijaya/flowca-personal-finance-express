@@ -117,6 +117,9 @@ Perubahan lain: env `RECEIPT_DAILY_LIMIT` (bawaan 20), dan kode error `AI_UNAVAI
 intent: "receipt" | "not_receipt" | "unreadable"
 merchant: string | null        nama toko, misalnya "Indomaret"
 total: integer | null          total yang dibayar, dalam rupiah
+discount: integer | null       total diskon yang tertulis
+tax: integer | null            pajak yang tertulis (PPN, PB1)
+service: integer | null        biaya pelayanan yang tertulis
 receipt_date: string | null    tanggal di nota, format YYYY-MM-DD
 payment_hint: string | null    metode bayar yang tertulis, misalnya "QRIS", "Tunai", "Debit BCA"
 category_id: string            dipilih dari daftar kategori pengeluaran user
@@ -130,7 +133,7 @@ Backend lalu menyusun draf: nama `Belanja di <merchant>` (atau `Belanja` kalau t
 
 - `total` harus bilangan bulat positif dan tidak melebihi batas transaksi. Kalau tidak, hasilnya dianggap `unreadable`.
 - `category_id` dan `account_id` divalidasi dengan `sanitizeDraft` dari Tahap 1.
-- Jumlah harga item tidak harus sama dengan `total`, karena nota sering memuat diskon, pajak, atau item yang terpotong. Kalau selisihnya lebih dari 10%, `note` menyebutkannya supaya user mengecek ulang.
+- Jumlah harga item tidak harus sama dengan `total`, karena nota sering memuat diskon, pajak, atau item yang terpotong. AI ikut membaca `discount`, `tax`, dan `service`, lalu backend mencoba semua kemungkinan (sudah atau belum termasuk di harga item). Kalau tidak ada yang cocok dengan `total` dalam batas 10%, `note` menyebutkannya supaya user mengecek ulang. Ketiga angka itu tidak disimpan dan tidak mengubah `total`.
 - Tanggal: kalau `receipt_date` sama dengan hari ini atau kemarin, `day` diisi sesuai. Selain itu `day` diisi `today` dan `note` menyebut tanggal di nota. Lihat keputusan nomor 3 di bawah.
 
 ## Prompt

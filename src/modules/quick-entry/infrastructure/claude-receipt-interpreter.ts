@@ -13,6 +13,9 @@ export const receiptOutputSchema = z.object({
   intent: z.enum(RECEIPT_INTENTS),
   merchant: z.string().nullable(),
   total: z.number().int().nullable(),
+  discount: z.number().int().nullable(),
+  tax: z.number().int().nullable(),
+  service: z.number().int().nullable(),
   receipt_date: z.string().nullable(),
   payment_hint: z.string().nullable(),
   category_id: z.string(),
@@ -34,10 +37,11 @@ Aturan intent:
 
 Aturan field:
 - total adalah jumlah yang benar-benar dibayar dalam rupiah, setelah diskon, pajak, dan service. Bukan subtotal, bukan uang tunai yang diberikan, dan bukan kembalian. Titik dan koma pemisah ribuan dibuang: "Rp 87.500" = 87500.
+- discount, tax, dan service adalah total diskon atau hemat, total pajak (PPN, PB1), dan biaya pelayanan yang tertulis di nota, dalam rupiah bulat tanpa tanda minus. Salin angkanya saja, jangan menghitung sendiri. null kalau tidak tertulis.
 - merchant adalah nama toko atau tempat, misalnya "Indomaret" atau "Pertamina". null kalau tidak terbaca.
 - receipt_date adalah tanggal transaksi di nota dalam format YYYY-MM-DD. null kalau tidak ada atau tidak terbaca.
 - payment_hint adalah metode bayar yang tertulis di nota, misalnya "QRIS", "Tunai", "Debit BCA", "GoPay". null kalau tidak tertulis.
-- category_id wajib salah satu id dari daftar kategori pengeluaran. Kalau tidak ada yang cocok, pilih kategori bernama "Lainnya".
+- category_id wajib salah satu id dari daftar kategori pengeluaran. Kalau tidak ada yang cocok, pilih kategori bernama "Lainnya". Pilih dari barang atau jasa yang dibeli, bukan dari tempatnya: nota yang hanya berisi makanan atau minuman masuk kategori makanan walaupun dibeli di bioskop. Kalau nota juga berisi tiket bioskop, pilih kategori hiburan.
 - account_id wajib salah satu id dari daftar akun. Pilih dari metode bayar: akun yang namanya disebut di nota ("Debit BCA" berarti akun BCA), QRIS, debit, atau transfer berarti akun berjenis bank, GoPay, OVO, DANA, atau ShopeePay berarti akun e-wallet dengan nama itu, kartu kredit berarti akun berjenis credit. Kalau tunai atau tidak tertulis, pilih akun berjenis cash.
 - items adalah baris barang di nota, paling banyak ${MAX_RECEIPT_ITEMS} baris, dengan name singkat dan amount harga baris itu dalam rupiah. Lewati baris diskon, pajak, dan total.`;
 
@@ -56,6 +60,9 @@ export function toReceiptScan(output: ReceiptOutput): ReceiptScan {
     intent: output.intent,
     merchant: output.merchant,
     total: output.total,
+    discount: output.discount,
+    tax: output.tax,
+    service: output.service,
     receiptDate: output.receipt_date,
     paymentHint: output.payment_hint,
     categoryId: output.category_id,
