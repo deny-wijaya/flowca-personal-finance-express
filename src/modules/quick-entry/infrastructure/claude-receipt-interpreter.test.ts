@@ -15,6 +15,9 @@ const output: ReceiptOutput = {
   intent: "receipt",
   merchant: "Indomaret",
   total: 87_500,
+  discount: 5_000,
+  tax: 8_671,
+  service: null,
   receipt_date: "2026-12-14",
   payment_hint: "QRIS",
   category_id: "cat_expense_belanja",
@@ -43,7 +46,7 @@ describe("ClaudeReceiptInterpreter", () => {
 
     const scan = await interpreter.read({ base64: "/9j/4AAQ", mediaType: "image/jpeg" }, context);
 
-    expect(scan).toMatchObject({ intent: "receipt", merchant: "Indomaret", total: 87_500, receiptDate: "2026-12-14", paymentHint: "QRIS", accountId: "acc_bca" });
+    expect(scan).toMatchObject({ intent: "receipt", merchant: "Indomaret", total: 87_500, discount: 5_000, tax: 8_671, service: null, receiptDate: "2026-12-14", paymentHint: "QRIS", accountId: "acc_bca" });
     expect(scan.items).toHaveLength(20);
     expect(requests[0]).toMatchObject({
       model: "claude-haiku-5-5",

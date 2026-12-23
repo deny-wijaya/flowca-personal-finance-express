@@ -30,6 +30,13 @@ export type ReceiptScan = {
   merchant: string | null;
   /** Total yang dibayar dalam rupiah, setelah diskon dan pajak. */
   total: number | null;
+  /**
+   * Diskon, pajak, dan biaya pelayanan yang tertulis di nota, null kalau tidak ada. Tidak disimpan dan tidak
+   * mengubah total. Hanya dipakai untuk mengecek apakah selisih jumlah harga item dengan total itu wajar.
+   */
+  discount: number | null;
+  tax: number | null;
+  service: number | null;
   /** Tanggal di nota dalam format YYYY-MM-DD. */
   receiptDate: string | null;
   /** Metode bayar yang tertulis di nota, misalnya "QRIS" atau "Tunai". */

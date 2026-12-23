@@ -73,15 +73,19 @@ async function grade(file: string): Promise<{ errors: string[]; detail?: string 
   return { errors, detail: `${scan.merchant ?? "(toko tidak terbaca)"} · total ${scan.total ?? "-"} · ${result.note ?? "-"}` };
 }
 
+// Beberapa foto dikirim bersamaan supaya cepat, tapi dibatasi supaya tidak kena rate limit. Urutan cetak tetap.
+const CONCURRENCY = 5;
+const results: { errors: string[]; detail?: string }[] = [];
+for (let start = 0; start < files.length; start += CONCURRENCY) {
+  const batch = files.slice(start, start + CONCURRENCY).map((file) =>
+    grade(file).catch((error: unknown) => ({ errors: [`error: ${error instanceof Error ? error.message : String(error)}`] })),
+  );
+  results.push(...(await Promise.all(batch)));
+}
+
 let passed = 0;
-for (const file of files) {
-  let graded: { errors: string[]; detail?: string };
-  try {
-    graded = await grade(file);
-  } catch (error) {
-    graded = { errors: [`error: ${error instanceof Error ? error.message : String(error)}`] };
-  }
-  const { errors, detail } = graded;
+for (const [index, file] of files.entries()) {
+  const { errors, detail } = results[index]!;
   if (errors.length === 0) passed += 1;
   console.log(`${errors.length === 0 ? "BENAR" : "SALAH"}  ${file}${detail ? `\n       ${detail}` : ""}${errors.length ? `\n       ${errors.join("; ")}` : ""}`);
 }
