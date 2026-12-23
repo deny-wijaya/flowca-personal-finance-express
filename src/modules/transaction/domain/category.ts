@@ -1,4 +1,4 @@
-import { ConflictError, ValidationError } from "../../../shared/domain/errors.ts";
+import { ConflictError, NotFoundError, ValidationError } from "../../../shared/domain/errors.ts";
 import type { TransactionType } from "./transaction.ts";
 
 /** Jenis kategori. Transfer tidak memakai kategori, jadi tidak ada kategori berjenis transfer. */
@@ -71,6 +71,23 @@ export class CategoryAlreadyExistsError extends ConflictError {
     super(`Kategori ${name} sudah ada`, "CATEGORY_ALREADY_EXISTS", "name");
     this.name = "CategoryAlreadyExistsError";
   }
+}
+
+/** Kategori masih dipakai transaksi, jadi tidak boleh dihapus. HTTP 409. */
+export class CategoryInUseError extends ConflictError {
+  constructor() {
+    super("Kategori ini masih dipakai transaksi. Ganti kategori transaksinya atau hapus transaksinya dulu, ya.", "CATEGORY_IN_USE");
+    this.name = "CategoryInUseError";
+  }
+}
+
+/**
+ * Hanya kategori kustom milik user sendiri yang bisa diganti nama atau dihapus. Kategori bawaan dipakai
+ * semua user. `category` null berarti tidak ada ATAU milik user lain, dan keduanya dibalas 404 yang sama.
+ */
+export function assertCustomCategory(category: Category | null, action: "diubah" | "dihapus"): asserts category is Category {
+  if (!category) throw new NotFoundError("Kategori tidak ditemukan");
+  if (category.userId === null) throw new ValidationError(`Kategori bawaan tidak bisa ${action}`);
 }
 
 /**

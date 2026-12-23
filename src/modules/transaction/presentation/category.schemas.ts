@@ -31,6 +31,11 @@ export const createCategoryBodySchema = z.object({
   type: typeSchema,
 });
 
+/** PATCH /categories/:id. Jenis kategori tidak bisa diubah. */
+export const renameCategoryBodySchema = createCategoryBodySchema.pick({ name: true });
+
+export const categoryParamsSchema = z.object({ id: z.string().min(1) });
+
 export function toCategoryDto(category: Category) {
   return { id: category.id, name: category.name, type: category.type, is_default: category.userId === null };
 }

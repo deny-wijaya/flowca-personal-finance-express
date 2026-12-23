@@ -10,7 +10,7 @@ import type {
   TransactionRepository,
   TransactionTotals,
 } from "../domain/transaction-repository.ts";
-import { InMemoryAccountRepository, type LedgerEntry } from "./in-memory-account-repository.ts";
+import { InMemoryAccountRepository } from "./in-memory-account-repository.ts";
 import { InMemoryCategoryRepository } from "./in-memory-category-repository.ts";
 
 /** Isi satu baris tabel transactions: sama dengan Transaction, tanpa nama kategori dan akun (didapat dari JOIN). */
@@ -36,8 +36,8 @@ export class InMemoryTransactionRepository implements TransactionRepository {
     this.#accounts = accounts;
   }
 
-  /** Semua transaksi untuk menghitung saldo di InMemoryAccountRepository (pengganti SUM di Postgres). */
-  ledger(): Iterable<LedgerEntry> {
+  /** Semua transaksi, untuk saldo di InMemoryAccountRepository dan pengecekan pemakaian akun dan kategori. */
+  ledger(): Iterable<StoredTransaction> {
     return this.#rows.values();
   }
 

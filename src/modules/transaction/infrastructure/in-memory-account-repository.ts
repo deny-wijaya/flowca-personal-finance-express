@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { toPage, type PageRequest } from "../../../shared/domain/pagination.ts";
-import { AccountAlreadyExistsError, type Account, type AccountWithBalance, type NewAccount } from "../domain/account.ts";
+import { AccountAlreadyExistsError, AccountInUseError, type Account, type AccountWithBalance, type NewAccount } from "../domain/account.ts";
 import type { AccountCursor, AccountPage, AccountRepository } from "../domain/account-repository.ts";
 import type { TransactionType } from "../domain/transaction.ts";
 
@@ -36,13 +36,35 @@ export class InMemoryAccountRepository implements AccountRepository {
   }
 
   async create(userId: string, input: NewAccount): Promise<AccountWithBalance> {
-    const taken = [...this.#rows.values()].some(
-      (account) => account.userId === userId && account.name.toLowerCase() === input.name.toLowerCase(),
-    );
-    if (taken) throw new AccountAlreadyExistsError(input.name);
+    this.#assertNameFree(userId, input.name);
     const account: Account = { ...input, userId, id: `acc_${randomUUID()}`, createdAt: new Date() };
     this.#rows.set(account.id, account);
     return this.#withBalance(account);
+  }
+
+  async update(userId: string, id: string, data: NewAccount): Promise<AccountWithBalance | null> {
+    const existing = await this.findById(userId, id);
+    if (!existing) return null;
+    this.#assertNameFree(userId, data.name, id);
+    const updated: Account = { ...existing, ...data };
+    this.#rows.set(id, updated);
+    return this.#withBalance(updated);
+  }
+
+  async delete(userId: string, id: string): Promise<boolean> {
+    if (!(await this.findById(userId, id))) return false;
+    // Pengganti foreign key di Postgres.
+    for (const entry of this.#ledger()) {
+      if (entry.accountId === id || entry.toAccountId === id) throw new AccountInUseError();
+    }
+    return this.#rows.delete(id);
+  }
+
+  #assertNameFree(userId: string, name: string, exceptId?: string): void {
+    const taken = [...this.#rows.values()].some(
+      (account) => account.userId === userId && account.id !== exceptId && account.name.toLowerCase() === name.toLowerCase(),
+    );
+    if (taken) throw new AccountAlreadyExistsError(name);
   }
 
   /** Nama akun untuk InMemoryTransactionRepository (pengganti JOIN). */
