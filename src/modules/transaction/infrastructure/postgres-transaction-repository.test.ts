@@ -6,9 +6,9 @@ import { PostgresTransactionRepository } from "./postgres-transaction-repository
 import { accounts, budgets, categories, transactions } from "./transaction.table.ts";
 import { PostgresBudgetRepository } from "./postgres-budget-repository.ts";
 import { PostgresAccountRepository } from "./postgres-account-repository.ts";
-import { AccountAlreadyExistsError } from "../domain/account.ts";
+import { AccountAlreadyExistsError, AccountInUseError } from "../domain/account.ts";
 import { PostgresCategoryRepository } from "./postgres-category-repository.ts";
-import { CategoryAlreadyExistsError } from "../domain/category.ts";
+import { CategoryAlreadyExistsError, CategoryInUseError } from "../domain/category.ts";
 import { isNotNull, eq } from "drizzle-orm";
 
 /**
@@ -278,6 +278,27 @@ describe.skipIf(!url)("PostgresTransactionRepository", () => {
     await expect(db.delete(categories).where(eq(categories.id, kos.id))).rejects.toThrow();
   });
 
+  it("rename kategori: huruf besar kecil boleh berubah, nama bawaan ditolak, kategori bawaan dan milik user lain null", async () => {
+    const kos = await categoryRepository.create(RANI, { name: "kos", type: "expense" });
+    expect(await categoryRepository.rename(RANI, kos.id, "Kos")).toMatchObject({ id: kos.id, name: "Kos" });
+    await expect(categoryRepository.rename(RANI, kos.id, "makanan")).rejects.toThrow(CategoryAlreadyExistsError);
+    expect(await categoryRepository.rename(BUDI, kos.id, "Budi")).toBeNull();
+    expect(await categoryRepository.rename(RANI, "cat_expense_makanan", "Jajan")).toBeNull();
+  });
+
+  it("delete kategori: ditolak selama dipakai transaksi, lalu ikut menghapus anggarannya; kategori bawaan tidak tersentuh", async () => {
+    const kos = await categoryRepository.create(RANI, { name: "Kos", type: "expense" });
+    await budgetRepository.upsert(RANI, kos.id, 1_500_000);
+    const trx = await repository.create(RANI, { ...gojek, categoryId: kos.id });
+
+    await expect(categoryRepository.delete(RANI, kos.id)).rejects.toThrow(CategoryInUseError);
+    await repository.delete(RANI, trx.id);
+    expect(await categoryRepository.delete(BUDI, kos.id)).toBe(false);
+    expect(await categoryRepository.delete(RANI, kos.id)).toBe(true);
+    expect((await budgetRepository.list(RANI, firstPage)).items).toEqual([]);
+    expect(await categoryRepository.delete(RANI, "cat_expense_makanan")).toBe(false);
+  });
+
   it("menghapus user ikut menghapus kategori kustom dan transaksinya sekaligus", async () => {
     const temp = "usr_test_hapus";
     await db.insert(users).values({ id: temp, name: "User Sementara", email: "hapus.repo@email.com", passwordHash: "hash" });
@@ -382,6 +403,31 @@ describe.skipIf(!url)("PostgresTransactionRepository", () => {
       await expect(repository.create(RANI, { ...transfer, toAccountId: bca.id })).rejects.toThrow();
       await expect(repository.create(RANI, { ...gojek, toAccountId: gopay.id })).rejects.toThrow();
       await expect(repository.create(RANI, transfer)).resolves.toMatchObject({ type: "transfer" });
+    });
+
+    it("update mengubah data dan menghitung ulang saldo, menolak nama dobel, dan tidak menyentuh akun user lain", async () => {
+      const bca = await accountRepository.create(RANI, { name: "BCA", kind: "bank", openingBalance: 1_000_000 });
+      await accountRepository.create(RANI, { name: "GoPay", kind: "ewallet", openingBalance: 0 });
+      await repository.create(RANI, { ...gojek, accountId: bca.id });
+
+      const updated = await accountRepository.update(RANI, bca.id, { name: "Mandiri", kind: "bank", openingBalance: 500_000 });
+      expect(updated).toMatchObject({ id: bca.id, name: "Mandiri", openingBalance: 500_000, balance: 436_000 });
+      await expect(accountRepository.update(RANI, bca.id, { name: "gopay", kind: "bank", openingBalance: 0 })).rejects.toThrow(AccountAlreadyExistsError);
+      expect(await accountRepository.update(BUDI, bca.id, { name: "Budi", kind: "bank", openingBalance: 0 })).toBeNull();
+      expect((await accountRepository.findById(RANI, bca.id))?.name).toBe("Mandiri");
+    });
+
+    it("delete melempar AccountInUseError untuk akun asal dan tujuan transfer, dan false untuk akun user lain", async () => {
+      const bca = await accountRepository.create(RANI, { name: "BCA", kind: "bank", openingBalance: 0 });
+      const gopay = await accountRepository.create(RANI, { name: "GoPay", kind: "ewallet", openingBalance: 0 });
+      const transfer = await repository.create(RANI, { ...gojek, type: "transfer", categoryId: null, accountId: bca.id, toAccountId: gopay.id });
+
+      await expect(accountRepository.delete(RANI, bca.id)).rejects.toThrow(AccountInUseError);
+      await expect(accountRepository.delete(RANI, gopay.id)).rejects.toThrow(AccountInUseError);
+      await repository.delete(RANI, transfer.id);
+      expect(await accountRepository.delete(BUDI, bca.id)).toBe(false);
+      expect(await accountRepository.delete(RANI, bca.id)).toBe(true);
+      expect(await accountRepository.findById(RANI, bca.id)).toBeNull();
     });
 
     it("akun yang masih dipakai transaksi tidak bisa dihapus, tapi menghapus user ikut menghapus akun dan transaksinya", async () => {

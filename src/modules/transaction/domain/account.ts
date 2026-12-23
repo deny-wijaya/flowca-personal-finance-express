@@ -24,6 +24,9 @@ export type AccountWithBalance = Account & { balance: number };
 
 export type NewAccount = Pick<Account, "name" | "kind" | "openingBalance">;
 
+/** Field yang diubah lewat PATCH /accounts/:id. Yang undefined tidak berubah. */
+export type AccountChanges = { [K in keyof NewAccount]?: NewAccount[K] | undefined };
+
 export const MAX_ACCOUNT_NAME_LENGTH = 40;
 
 /** "  Bank   BCA " -> "Bank BCA". */
@@ -49,6 +52,14 @@ export class AccountAlreadyExistsError extends ConflictError {
   constructor(name: string) {
     super(`Akun ${name} sudah ada`, "ACCOUNT_ALREADY_EXISTS", "name");
     this.name = "AccountAlreadyExistsError";
+  }
+}
+
+/** Akun masih dipakai transaksi, jadi tidak boleh dihapus. HTTP 409. */
+export class AccountInUseError extends ConflictError {
+  constructor() {
+    super("Akun ini masih dipakai transaksi. Pindahkan atau hapus transaksinya dulu, ya.", "ACCOUNT_IN_USE");
+    this.name = "AccountInUseError";
   }
 }
 

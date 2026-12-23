@@ -1,9 +1,9 @@
 import { randomUUID } from "node:crypto";
-import { and, asc, eq, isNull, or, sql } from "drizzle-orm";
+import { and, asc, eq, isNull, ne, or, sql } from "drizzle-orm";
 import type { Database } from "../../../shared/database/database.ts";
-import { isUniqueViolation } from "../../../shared/database/errors.ts";
+import { isForeignKeyViolation, isUniqueViolation } from "../../../shared/database/errors.ts";
 import { toPage, type PageRequest } from "../../../shared/domain/pagination.ts";
-import { CategoryAlreadyExistsError, type Category, type CategoryType, type NewCategory } from "../domain/category.ts";
+import { CategoryAlreadyExistsError, CategoryInUseError, type Category, type CategoryType, type NewCategory } from "../domain/category.ts";
 import type { CategoryCursor, CategoryPage, CategoryRepository } from "../domain/category-repository.ts";
 import { categories } from "./transaction.table.ts";
 
@@ -42,13 +42,7 @@ export class PostgresCategoryRepository implements CategoryRepository {
   }
 
   async create(userId: string, input: NewCategory): Promise<Category> {
-    // Unique index hanya menjaga nama dobel di antara kategori milik user yang sama. Nama yang sama
-    // dengan kategori bawaan (user_id NULL) dicek di sini, misalnya "makanan" untuk pengeluaran.
-    const [existing] = await this.#db
-      .select({ id: categories.id })
-      .from(categories)
-      .where(and(visibleTo(userId), eq(categories.type, input.type), sql`lower(${categories.name}) = lower(${input.name})`));
-    if (existing) throw new CategoryAlreadyExistsError(input.name);
+    await this.#assertNameFree(userId, input);
 
     try {
       const [row] = await this.#db
@@ -63,9 +57,60 @@ export class PostgresCategoryRepository implements CategoryRepository {
       throw error;
     }
   }
+
+  async rename(userId: string, id: string, name: string): Promise<Category | null> {
+    const existing = await this.findById(userId, id);
+    if (!existing || existing.userId === null) return null;
+    await this.#assertNameFree(userId, { name, type: existing.type }, id);
+
+    try {
+      const [row] = await this.#db.update(categories).set({ name }).where(ownedBy(userId, id)).returning();
+      return row ?? null;
+    } catch (error) {
+      if (isUniqueViolation(error)) throw new CategoryAlreadyExistsError(name);
+      throw error;
+    }
+  }
+
+  async delete(userId: string, id: string): Promise<boolean> {
+    try {
+      // Anggaran untuk kategori ini ikut terhapus lewat ON DELETE CASCADE di budgets.category_id.
+      const deleted = await this.#db.delete(categories).where(ownedBy(userId, id)).returning({ id: categories.id });
+      return deleted.length > 0;
+    } catch (error) {
+      // transactions.category_id memakai ON DELETE NO ACTION, jadi Postgres menolak kategori yang masih dipakai.
+      if (isForeignKeyViolation(error)) throw new CategoryInUseError();
+      throw error;
+    }
+  }
+
+  /**
+   * Unique index hanya menjaga nama dobel di antara kategori milik user yang sama. Nama yang sama dengan
+   * kategori bawaan (user_id NULL) dicek di sini, misalnya "makanan" untuk pengeluaran.
+   * `exceptId` dipakai saat ganti nama, supaya "kos" bisa diubah menjadi "Kos".
+   */
+  async #assertNameFree(userId: string, { name, type }: NewCategory, exceptId?: string): Promise<void> {
+    const [existing] = await this.#db
+      .select({ id: categories.id })
+      .from(categories)
+      .where(
+        and(
+          visibleTo(userId),
+          eq(categories.type, type),
+          sql`lower(${categories.name}) = lower(${name})`,
+          exceptId ? ne(categories.id, exceptId) : undefined,
+        ),
+      );
+    if (existing) throw new CategoryAlreadyExistsError(name);
+  }
 }
 
 /** Kategori bawaan atau milik `userId`. */
 function visibleTo(userId: string) {
   return or(isNull(categories.userId), eq(categories.userId, userId));
+}
+
+/** Hanya kategori kustom milik `userId`. Kategori bawaan (user_id NULL) tidak pernah cocok. */
+function ownedBy(userId: string, id: string) {
+  return and(eq(categories.id, id), eq(categories.userId, userId));
 }

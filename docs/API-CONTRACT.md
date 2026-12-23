@@ -66,8 +66,10 @@ Kita memakai cursor, bukan offset (`page=2`), karena data transaksi terus bertam
 | 404 | `ROUTE_NOT_FOUND` | Endpoint tidak ada |
 | 409 | `EMAIL_ALREADY_REGISTERED` | Register dengan email yang sudah dipakai akun lain (Fase 2) |
 | 409 | `GOOGLE_ACCOUNT_MISMATCH` | Email sudah terhubung ke akun Google yang lain (lihat 4.16) |
-| 409 | `ACCOUNT_ALREADY_EXISTS` | Membuat akun dengan nama yang sudah dipakai akun lain milik pengguna yang sama (lihat 4.8) |
-| 409 | `CATEGORY_ALREADY_EXISTS` | Membuat kategori dengan nama yang sudah ada untuk jenis yang sama (lihat 4.6) |
+| 409 | `ACCOUNT_ALREADY_EXISTS` | Membuat atau mengubah akun dengan nama yang sudah dipakai akun lain milik pengguna yang sama (lihat 4.8) |
+| 409 | `CATEGORY_ALREADY_EXISTS` | Membuat atau mengganti nama kategori dengan nama yang sudah ada untuk jenis yang sama (lihat 4.6) |
+| 409 | `ACCOUNT_IN_USE` | Menghapus akun yang masih dipakai transaksi (lihat 4.8) |
+| 409 | `CATEGORY_IN_USE` | Menghapus kategori yang masih dipakai transaksi (lihat 4.6) |
 | 413 | `PAYLOAD_TOO_LARGE` | Body lebih dari 100 KB, atau lebih dari 2 MB untuk `POST /quick-entries/receipt` |
 | 422 | `DOMAIN_ERROR` | Aturan bisnis lain yang bukan validasi field |
 | 429 | `TOO_MANY_REQUESTS` | Melewati rate limit (Fase 2) |
@@ -90,11 +92,15 @@ Kita memakai cursor, bukan offset (`page=2`), karena data transaksi terus bertam
 | `POST` | `/transactions/bulk-update` | Wajib | `{ ids, changes: { category_id?, account_id? } }` (lihat 4.11) | `{ updated }` |
 | `GET` | `/accounts` | Wajib | `limit`, `cursor`, semua opsional (lihat 4.8) | `AccountDto[]` dengan `page` |
 | `POST` | `/accounts` | Wajib | `{ name, kind, opening_balance }` (lihat 4.8) | `AccountDto`, status `201` |
+| `PATCH` | `/accounts/:id` | Wajib | Minimal satu field dari body `POST` (lihat 4.8) | `AccountDto` |
+| `DELETE` | `/accounts/:id` | Wajib | - | Kosong, status `204` |
 | `GET` | `/budgets` | Wajib | `limit`, `cursor`, semua opsional (lihat 4.10) | `BudgetDto[]` dengan `page` |
 | `PUT` | `/budgets/:category_id` | Wajib | `{ amount }` (lihat 4.10) | `BudgetDto` |
 | `DELETE` | `/budgets/:category_id` | Wajib | - | Kosong, status `204` |
 | `GET` | `/categories` | Wajib | `type`, `limit`, `cursor`, semua opsional (lihat 4.6) | `CategoryDto[]` dengan `page` |
 | `POST` | `/categories` | Wajib | `{ name, type }` (lihat 4.6) | `CategoryDto`, status `201` |
+| `PATCH` | `/categories/:id` | Wajib | `{ name }` (lihat 4.6) | `CategoryDto` |
+| `DELETE` | `/categories/:id` | Wajib | - | Kosong, status `204` |
 | `POST` | `/quick-entries/parse` | Wajib | `{ text }` (lihat 4.14) | `QuickEntryResultDto` |
 | `POST` | `/quick-entries/receipt` | Wajib | `{ image_base64, media_type }` (lihat 4.15) | `ReceiptResultDto` |
 | `POST` | `/auth/register` | Tidak | `{ name, email, password }` | `UserDto`, status `201` (lihat 4.1) |
@@ -411,14 +417,14 @@ Batas bulan dikirim oleh frontend lengkap dengan offset zona waktunya, sama sepe
 
 Kalau `from` atau `to` tidak dikirim, formatnya salah, atau `from` lebih besar dari `to`.
 
-### 4.6 Kategori (`GET /categories` dan `POST /categories`)
+### 4.6 Kategori (`/categories`)
 
 Kategori disimpan di tabel `categories`. Ada dua macam kategori:
 
-- **Kategori bawaan** (`is_default: true`) dipakai semua pengguna dan tidak bisa diubah. Id-nya tetap, jadi frontend boleh memakainya langsung, misalnya untuk anggaran bawaan atau tebakan kategori di Catat cepat.
-- **Kategori kustom** (`is_default: false`) dibuat pengguna lewat chip **+ Kategori baru** di form Tambah transaksi. Kategori ini hanya terlihat dan bisa dipakai oleh pembuatnya.
+- **Kategori bawaan** (`is_default: true`) dipakai semua pengguna, dan tidak bisa diganti namanya atau dihapus. Id-nya tetap, jadi frontend boleh memakainya langsung, misalnya untuk anggaran bawaan atau tebakan kategori di Catat cepat.
+- **Kategori kustom** (`is_default: false`) dibuat pengguna lewat chip **+ Kategori baru** di form Tambah transaksi, atau di menu **Pengaturan**. Kategori ini hanya terlihat dan bisa dipakai oleh pembuatnya.
 
-Setiap kategori punya satu jenis (`income` atau `expense`). Kategori kustom "Kos" yang dibuat untuk pengeluaran tidak muncul di pilihan pemasukan. Mengganti nama dan menghapus kategori belum tersedia.
+Setiap kategori punya satu jenis (`income` atau `expense`). Kategori kustom "Kos" yang dibuat untuk pengeluaran tidak muncul di pilihan pemasukan. Jenis kategori tidak bisa diubah setelah dibuat.
 
 **Kategori bawaan**
 
@@ -479,6 +485,39 @@ Sukses dibalas `201` dengan `CategoryDto`. Kalau nama yang sama sudah ada untuk 
 }
 ```
 
+**`PATCH /categories/:id`**
+
+Dipanggil saat pengguna menyimpan nama baru untuk kategori kustom di menu **Pengaturan**. Transaksi dan anggaran menyimpan `category_id`, jadi semuanya otomatis menampilkan nama baru.
+
+```json
+{ "name": "Kos & listrik" }
+```
+
+| Kondisi | Response |
+|---|---|
+| Berhasil | `200` dengan `CategoryDto` |
+| Nama kosong atau lebih dari 30 karakter | `400 VALIDATION_ERROR` di `details.fieldErrors.name` |
+| Kategori bawaan | `400 VALIDATION_ERROR` dengan pesan "Kategori bawaan tidak bisa diubah" |
+| Kategori tidak ada, atau milik pengguna lain | `404 NOT_FOUND` dengan pesan "Kategori tidak ditemukan" |
+| Nama sudah dipakai kategori lain dengan jenis yang sama | `409 CATEGORY_ALREADY_EXISTS`. Mengubah huruf besar kecil nama kategori itu sendiri ("kos" menjadi "Kos") diperbolehkan |
+
+**`DELETE /categories/:id`**
+
+Dipanggil saat pengguna mengonfirmasi hapus kategori kustom di menu **Pengaturan**. Berhasil dibalas `204` tanpa body, dan anggaran untuk kategori itu ikut terhapus.
+
+Kategori yang masih dipakai transaksi tidak dihapus dan dibalas `409`, supaya tidak ada transaksi yang kehilangan kategorinya. Pengguna perlu mengganti kategori transaksinya atau menghapus transaksinya dulu.
+
+```json
+{
+  "error": {
+    "code": "CATEGORY_IN_USE",
+    "message": "Kategori ini masih dipakai transaksi. Ganti kategori transaksinya atau hapus transaksinya dulu, ya."
+  }
+}
+```
+
+Kategori bawaan dibalas `400` ("Kategori bawaan tidak bisa dihapus"). Kategori yang tidak ada atau milik pengguna lain dibalas `404`.
+
 ### 4.7 Kategori di transaksi (`POST` dan `PATCH /transactions`)
 
 Body transaksi menyimpan kategori lewat `category_id`, bukan nama kategori. Contoh body `POST /transactions` dari form Tambah transaksi:
@@ -500,9 +539,9 @@ Body transaksi menyimpan kategori lewat `category_id`, bukan nama kategori. Cont
 
 Pada `PATCH`, aturan ini dicek terhadap gabungan data lama dan perubahan. Mengubah `type` menjadi `income` tanpa mengganti `category_id` pengeluaran akan ditolak.
 
-### 4.8 Akun (`GET /accounts` dan `POST /accounts`)
+### 4.8 Akun (`/accounts`)
 
-Akun adalah tempat uang disimpan, misalnya Tunai, BCA, atau GoPay. Setiap akun milik satu pengguna dan hanya terlihat oleh pemiliknya. Mengubah dan menghapus akun belum tersedia.
+Akun adalah tempat uang disimpan, misalnya Tunai, BCA, atau GoPay. Setiap akun milik satu pengguna dan hanya terlihat oleh pemiliknya.
 
 ### `AccountDto`
 
@@ -520,7 +559,7 @@ Akun adalah tempat uang disimpan, misalnya Tunai, BCA, atau GoPay. Setiap akun m
 | Field | Arti |
 |---|---|
 | `kind` | `cash` (tunai), `bank` (rekening bank), `ewallet` (dompet digital), atau `credit` (kartu kredit) |
-| `opening_balance` | Saldo saat akun mulai dicatat di aplikasi, diisi pengguna saat membuat akun. Tidak berubah oleh transaksi |
+| `opening_balance` | Saldo saat akun mulai dicatat di aplikasi, diisi pengguna saat membuat akun dan bisa dikoreksi lewat `PATCH`. Tidak berubah oleh transaksi |
 | `balance` | Saldo saat ini, dihitung ulang setiap request: `opening_balance` + semua pemasukan − semua pengeluaran + transfer masuk − transfer keluar di akun itu, tanpa batas tanggal. Tidak disimpan di database, supaya selalu cocok dengan daftar transaksi |
 
 Kedua saldo boleh negatif, misalnya tagihan kartu kredit.
@@ -551,6 +590,37 @@ Sukses dibalas `201` dengan `AccountDto` (saat baru dibuat, `balance` sama denga
     "code": "ACCOUNT_ALREADY_EXISTS",
     "message": "Akun BCA sudah ada",
     "details": { "fieldErrors": { "name": ["Akun BCA sudah ada"] } }
+  }
+}
+```
+
+**`PATCH /accounts/:id`**
+
+Dipanggil saat pengguna menyimpan perubahan akun di menu **Akun**. Body berisi minimal satu field dari body `POST`, dengan aturan yang sama. Field yang tidak dikirim tidak berubah.
+
+```json
+{ "name": "BCA Tabungan", "opening_balance": 2500000 }
+```
+
+Berhasil dibalas `200` dengan `AccountDto`. Kalau `opening_balance` diubah, `balance` ikut bergeser sebesar selisihnya, karena saldo dihitung dari saldo awal ditambah transaksi. Transaksi tidak berubah.
+
+| Kondisi | Response |
+|---|---|
+| Body kosong, atau field melanggar aturan `POST` | `400 VALIDATION_ERROR` |
+| Akun tidak ada, atau milik pengguna lain | `404 NOT_FOUND` dengan pesan "Akun tidak ditemukan" |
+| Nama sudah dipakai akun lain milik pengguna itu | `409 ACCOUNT_ALREADY_EXISTS` |
+
+**`DELETE /accounts/:id`**
+
+Dipanggil saat pengguna mengonfirmasi hapus akun di menu **Akun**. Berhasil dibalas `204` tanpa body. Akun yang tidak ada atau milik pengguna lain dibalas `404 NOT_FOUND`.
+
+Akun yang masih dipakai transaksi, termasuk sebagai akun asal atau tujuan transfer, tidak dihapus dan dibalas `409`, supaya riwayat transaksi tidak hilang:
+
+```json
+{
+  "error": {
+    "code": "ACCOUNT_IN_USE",
+    "message": "Akun ini masih dipakai transaksi. Pindahkan atau hapus transaksinya dulu, ya."
   }
 }
 ```

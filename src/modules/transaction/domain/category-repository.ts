@@ -17,4 +17,14 @@ export interface CategoryRepository {
   findById(userId: string, id: string): Promise<Category | null>;
   /** Melempar CategoryAlreadyExistsError kalau nama (tanpa beda huruf besar kecil) sudah ada untuk jenis itu. */
   create(userId: string, input: NewCategory): Promise<Category>;
+  /**
+   * Mengganti nama kategori kustom milik `userId`. null kalau tidak ada, milik user lain, atau kategori bawaan.
+   * Nama dobel untuk jenis yang sama melempar CategoryAlreadyExistsError.
+   */
+  rename(userId: string, id: string, name: string): Promise<Category | null>;
+  /**
+   * Menghapus kategori kustom milik `userId` beserta anggarannya. false kalau tidak ada, milik user lain, atau
+   * kategori bawaan. Melempar CategoryInUseError kalau masih dipakai transaksi.
+   */
+  delete(userId: string, id: string): Promise<boolean>;
 }
