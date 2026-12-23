@@ -73,13 +73,14 @@ describe("ReadReceipt", () => {
       intent: "receipt",
       source: "ai",
       draft: { name: "Belanja di Indomaret", type: "expense", amount: 87_500, categoryId: "cat_expense_belanja", accountId: "acc_bca", day: "today" },
+      receiptDate: "2026-12-14",
       note: "3 item terbaca: Beras 5 kg, Minyak goreng 2 L, Sabun cuci. Dibayar dengan QRIS, jadi aku pilih BCA.",
     });
   });
 
   it("meneruskan not_receipt dan unreadable tanpa draf", async () => {
     ai.result = indomaret({ intent: "not_receipt" });
-    expect(await useCase().execute(RANI, image)).toEqual({ intent: "not_receipt", source: "ai", draft: null, note: null });
+    expect(await useCase().execute(RANI, image)).toEqual({ intent: "not_receipt", source: "ai", draft: null, receiptDate: null, note: null });
 
     ai.result = indomaret({ intent: "unreadable", total: null });
     expect(await useCase().execute(RANI, image)).toMatchObject({ intent: "unreadable", draft: null });
@@ -107,6 +108,15 @@ describe("ReadReceipt", () => {
     const older = await useCase().execute(RANI, image);
     expect(older.draft?.day).toBe("today");
     expect(older.note).toContain("Tanggal di nota 8 Des 2026");
+    expect(older.receiptDate).toBe("2026-12-08");
+  });
+
+  it.each([null, "14-12-2026", "2026-02-30", "2026-13-01", "2026-12-15"])("mengabaikan tanggal nota yang tidak masuk akal: %s", async (receiptDate) => {
+    ai.result = indomaret({ receiptDate });
+    const result = await useCase().execute(RANI, image);
+    expect(result.receiptDate).toBeNull();
+    expect(result.draft?.day).toBe("today");
+    expect(result.note).not.toContain("Tanggal di nota");
   });
 
   it("memperingatkan kalau jumlah harga item jauh berbeda dari total, dan menyingkat item lebih dari 3", async () => {

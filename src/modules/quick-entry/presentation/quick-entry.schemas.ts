@@ -36,7 +36,13 @@ export function toQuickEntryResultDto(result: QuickEntryResult) {
 export type QuickEntryResultDto = ReturnType<typeof toQuickEntryResultDto>;
 
 export function toReceiptResultDto(result: ReceiptResult) {
-  return { intent: result.intent, source: result.source, draft: result.draft ? toQuickDraftDto(result.draft) : null, note: result.note };
+  return {
+    intent: result.intent,
+    source: result.source,
+    draft: result.draft ? toQuickDraftDto(result.draft) : null,
+    receipt_date: result.receiptDate,
+    note: result.note,
+  };
 }
 
 export type ReceiptResultDto = ReturnType<typeof toReceiptResultDto>;

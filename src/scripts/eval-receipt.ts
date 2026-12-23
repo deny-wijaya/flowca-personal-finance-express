@@ -14,9 +14,9 @@ import { EVAL_CONTEXT } from "./quick-entry-eval-cases.ts";
  *
  * Setiap foto butuh file jawaban dengan nama yang sama, misalnya indomaret-1.jpg dan indomaret-1.json:
  *
- *   { "intent": "receipt", "total": 87500, "category_id": "cat_expense_belanja", "account_id": "acc_bca" }
+ *   { "intent": "receipt", "total": 87500, "category_id": "cat_expense_belanja", "account_id": "acc_bca", "receipt_date": "2026-12-14" }
  *
- * Hanya field yang ditulis di file jawaban yang dinilai. Akun yang tersedia sama dengan eval Catat cepat:
+ * receipt_date diisi null kalau nota tidak punya tanggal. Hanya field yang ditulis di file jawaban yang dinilai. Akun yang tersedia sama dengan eval Catat cepat:
  * acc_tunai (cash), acc_bca (bank), dan acc_gopay (ewallet). Untuk foto bukan nota, cukup { "intent": "not_receipt" }.
  * Folder eval-data/ ada di .gitignore, karena nota bisa memuat data pribadi.
  */
@@ -27,7 +27,7 @@ const PRICE_PER_MTOK = { input: 0.1, output: 0.5 };
 const MAX_API_IMAGE_BYTES = 5 * 1024 * 1024;
 const MEDIA_TYPES: Record<string, ReceiptMediaType> = { ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".png": "image/png", ".webp": "image/webp" };
 
-type Expected = { intent: ReceiptIntent; total?: number; category_id?: string; account_id?: string };
+type Expected = { intent: ReceiptIntent; total?: number; category_id?: string; account_id?: string; receipt_date?: string | null };
 
 const env = loadEnv();
 if (!env.ANTHROPIC_API_KEY) {
@@ -66,8 +66,8 @@ async function grade(file: string): Promise<{ errors: string[]; detail?: string 
 
   const errors: string[] = [];
   if (result.intent !== expected.intent) errors.push(`intent ${result.intent}, seharusnya ${expected.intent}`);
-  const got = { total: result.draft?.amount, category_id: result.draft?.categoryId, account_id: result.draft?.accountId };
-  for (const field of ["total", "category_id", "account_id"] as const) {
+  const got = { total: result.draft?.amount, category_id: result.draft?.categoryId, account_id: result.draft?.accountId, receipt_date: result.receiptDate };
+  for (const field of ["total", "category_id", "account_id", "receipt_date"] as const) {
     if (expected[field] !== undefined && got[field] !== expected[field]) errors.push(`${field} ${got[field]}, seharusnya ${expected[field]}`);
   }
   return { errors, detail: `${scan.merchant ?? "(toko tidak terbaca)"} · total ${scan.total ?? "-"} · ${result.note ?? "-"}` };

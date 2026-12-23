@@ -79,13 +79,13 @@ export class ReadReceipt {
  *   karena draf belum mendukung tanggal lengkap (keputusan 3 di PLAN-RECEIPT-AI.md).
  */
 export function buildReceiptResult(scan: ReceiptScan, context: QuickEntryContext, now: Date): ReceiptResult {
-  if (scan.intent !== "receipt") return { intent: scan.intent, source: "ai", draft: null, note: null };
-  if (scan.total === null) return { intent: "unreadable", source: "ai", draft: null, note: null };
+  if (scan.intent !== "receipt") return { intent: scan.intent, source: "ai", draft: null, receiptDate: null, note: null };
+  if (scan.total === null) return { intent: "unreadable", source: "ai", draft: null, receiptDate: null, note: null };
 
   const merchant = scan.merchant?.trim();
   const today = jakartaDay(now);
   const yesterday = jakartaDay(new Date(now.getTime() - 24 * 60 * 60 * 1000));
-  const receiptDate = scan.receiptDate && /^\d{4}-\d{2}-\d{2}$/.test(scan.receiptDate) ? scan.receiptDate : null;
+  const receiptDate = validReceiptDate(scan.receiptDate, today);
 
   const draft = sanitizeDraft(
     {
@@ -98,7 +98,7 @@ export function buildReceiptResult(scan: ReceiptScan, context: QuickEntryContext
     },
     context,
   );
-  if (!draft) return { intent: "unreadable", source: "ai", draft: null, note: null };
+  if (!draft) return { intent: "unreadable", source: "ai", draft: null, receiptDate: null, note: null };
 
   const items = scan.items
     .map((item) => ({ name: item.name.trim(), amount: item.amount }))
@@ -115,7 +115,7 @@ export function buildReceiptResult(scan: ReceiptScan, context: QuickEntryContext
       : undefined,
     payment ? `Dibayar dengan ${payment}, jadi aku pilih ${accountName}.` : `Metode bayar tidak tertulis, jadi aku pilih ${accountName}.`,
   ];
-  return { intent: "receipt", source: "ai", draft, note: sentences.filter(Boolean).join(" ") };
+  return { intent: "receipt", source: "ai", draft, receiptDate, note: sentences.filter(Boolean).join(" ") };
 }
 
 /** "3 item terbaca: beras 5 kg, minyak goreng 2 L, sabun cuci." Lebih dari 3 item disingkat. */
@@ -145,6 +145,14 @@ function mismatchSentence(
   const candidates = adjustments.reduce((sums, value) => [...sums, ...sums.map((candidate) => candidate + value)], [sum]);
   if (candidates.some((candidate) => Math.abs(candidate - total) <= total * 0.1)) return undefined;
   return `Jumlah harga item (${formatRupiah(sum)}) berbeda dari total nota (${formatRupiah(total)}), jadi cek lagi sebelum menyimpan.`;
+}
+
+/** Tanggal yang tidak ada di kalender (30 Feb) atau di masa depan pasti salah baca, jadi dianggap tidak terbaca. */
+function validReceiptDate(value: string | null, today: string): string | null {
+  if (!value || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return null;
+  const date = new Date(`${value}T00:00:00Z`);
+  if (Number.isNaN(date.getTime()) || date.toISOString().slice(0, 10) !== value) return null;
+  return value > today ? null : value;
 }
 
 /** Tanggal YYYY-MM-DD di zona Asia/Jakarta. "en-CA" menghasilkan format itu. */

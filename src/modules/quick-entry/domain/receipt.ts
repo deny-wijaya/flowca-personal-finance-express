@@ -51,6 +51,8 @@ export type ReceiptResult = {
   /** Selalu "ai": gambar tidak punya cadangan regex. Ada supaya bentuknya sama dengan hasil Catat cepat teks. */
   source: "ai";
   draft: QuickDraft | null;
+  /** Tanggal di nota (YYYY-MM-DD), null kalau tidak terbaca atau tidak masuk akal. Dipakai frontend untuk mengisi form Ubah. */
+  receiptDate: string | null;
   /** Ringkasan untuk ditampilkan di bawah draf. */
   note: string | null;
 };

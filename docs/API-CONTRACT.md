@@ -824,6 +824,7 @@ Response `200`:
     "intent": "receipt",
     "source": "ai",
     "draft": { "name": "Belanja di Indomaret", "type": "expense", "amount": 87500, "category_id": "cat_expense_belanja", "account_id": "acc_8f1c...", "day": "today" },
+    "receipt_date": "2026-12-14",
     "note": "3 item terbaca: beras 5 kg, minyak goreng 2 L, sabun cuci. Dibayar dengan QRIS, jadi aku pilih BCA."
   }
 }
@@ -836,6 +837,7 @@ Response `200`:
 | `intent` | `"receipt"` \| `"not_receipt"` \| `"unreadable"` | `receipt`: nota terbaca dan `draft` terisi. `not_receipt`: foto bukan nota. `unreadable`: foto nota tapi totalnya tidak terbaca |
 | `source` | `"ai"` | Selalu `ai`. Disediakan supaya bentuknya sama dengan `QuickEntryResultDto` |
 | `draft` | `QuickDraftDto` \| `null` | Terisi hanya kalau `intent` bernilai `receipt`. `type` selalu `expense` |
+| `receipt_date` | string \| `null` | Tanggal di nota (`YYYY-MM-DD`), untuk mengisi form saat pengguna menekan **Ubah**. `null` kalau tidak tertulis, tidak valid, atau di masa depan |
 | `note` | string \| `null` | Ringkasan untuk ditampilkan di bawah draf: item yang terbaca, alasan akun dipilih, tanggal di nota kalau bukan hari ini atau kemarin, dan peringatan kalau jumlah harga item jauh berbeda dari total dan tidak bisa dijelaskan oleh diskon, pajak, atau biaya pelayanan |
 
 Backend memeriksa ulang hasil Claude dengan aturan yang sama seperti 4.14, jadi `category_id` dan `account_id` di `draft` boleh langsung dipakai untuk `POST /transactions`.
