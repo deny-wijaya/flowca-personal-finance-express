@@ -147,6 +147,7 @@ describe("POST /api/v1/quick-entries/receipt", () => {
         intent: "receipt",
         source: "ai",
         draft: { name: "Belanja di Indomaret", type: "expense", amount: 87_500, category_id: "cat_expense_belanja", account_id: accountId, day: "today" },
+        receipt_date: null,
         note: "Dibayar dengan Tunai, jadi aku pilih Tunai.",
       },
     });
