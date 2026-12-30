@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { toPage, type PageRequest } from "../../../shared/domain/pagination.ts";
 import {
   CategoryAlreadyExistsError,
+  CategoryInUseError,
   DEFAULT_CATEGORIES,
   defaultCategoryCreatedAt,
   type Category,
@@ -13,8 +14,11 @@ import type { CategoryCursor, CategoryPage, CategoryRepository } from "../domain
 /** Kategori di memori untuk test. Langsung berisi kategori bawaan, sama dengan isi migration 0004. */
 export class InMemoryCategoryRepository implements CategoryRepository {
   readonly #rows = new Map<string, Category>();
+  readonly #ledger: () => Iterable<{ categoryId: string | null }>;
 
-  constructor() {
+  /** `ledger` mengembalikan transaksi saat ini, untuk menolak penghapusan kategori yang masih dipakai. */
+  constructor(ledger: () => Iterable<{ categoryId: string | null }> = () => []) {
+    this.#ledger = ledger;
     DEFAULT_CATEGORIES.forEach((category, index) => {
       this.#rows.set(category.id, { ...category, userId: null, createdAt: defaultCategoryCreatedAt(index) });
     });
@@ -35,13 +39,35 @@ export class InMemoryCategoryRepository implements CategoryRepository {
   }
 
   async create(userId: string, input: NewCategory): Promise<Category> {
-    const taken = [...this.#rows.values()].some(
-      (category) => isVisible(category, userId) && category.type === input.type && category.name.toLowerCase() === input.name.toLowerCase(),
-    );
-    if (taken) throw new CategoryAlreadyExistsError(input.name);
+    this.#assertNameFree(userId, input);
     const category: Category = { ...input, id: `cat_${randomUUID()}`, userId, createdAt: new Date() };
     this.#rows.set(category.id, category);
     return category;
+  }
+
+  async rename(userId: string, id: string, name: string): Promise<Category | null> {
+    const existing = this.#rows.get(id);
+    if (!existing || existing.userId !== userId) return null;
+    this.#assertNameFree(userId, { name, type: existing.type }, id);
+    const renamed: Category = { ...existing, name };
+    this.#rows.set(id, renamed);
+    return renamed;
+  }
+
+  async delete(userId: string, id: string): Promise<boolean> {
+    if (this.#rows.get(id)?.userId !== userId) return false;
+    for (const entry of this.#ledger()) {
+      if (entry.categoryId === id) throw new CategoryInUseError();
+    }
+    return this.#rows.delete(id);
+  }
+
+  #assertNameFree(userId: string, { name, type }: NewCategory, exceptId?: string): void {
+    const taken = [...this.#rows.values()].some(
+      (category) =>
+        isVisible(category, userId) && category.id !== exceptId && category.type === type && category.name.toLowerCase() === name.toLowerCase(),
+    );
+    if (taken) throw new CategoryAlreadyExistsError(name);
   }
 
   /** Nama kategori untuk InMemoryTransactionRepository, yang meniru JOIN di Postgres. */

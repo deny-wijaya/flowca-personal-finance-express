@@ -21,7 +21,7 @@ import { InMemoryTransactionRepository } from "../infrastructure/in-memory-trans
 const JWT_SECRET = "kunci-rahasia-test-yang-panjangnya-lebih-dari-32-karakter";
 
 function buildApp() {
-  const categoryRepository = new InMemoryCategoryRepository();
+  const categoryRepository: InMemoryCategoryRepository = new InMemoryCategoryRepository(() => transactionRepository.ledger());
   const accountRepository: InMemoryAccountRepository = new InMemoryAccountRepository(() => transactionRepository.ledger());
   const transactionRepository = new InMemoryTransactionRepository([], categoryRepository, accountRepository);
   const container = createContainer({
@@ -318,8 +318,50 @@ describe("/api/v1/categories", () => {
     expect(res.body.error.details.fieldErrors.category_id).toEqual(["Kategori tidak ditemukan"]);
   });
 
+  it("PATCH mengganti nama kategori kustom, dan transaksinya ikut menampilkan nama baru", async () => {
+    const { body } = await api.post("/api/v1/categories").send({ name: "kos", type: "expense" }).expect(201);
+    const id = body.data.id;
+    const trx = await api.post("/api/v1/transactions").send({ ...gojek, category_id: id }).expect(201);
+
+    // Hanya mengubah huruf besar kecil tidak dianggap bentrok dengan dirinya sendiri.
+    const res = await api.patch(`/api/v1/categories/${id}`).send({ name: " Kos " }).expect(200);
+    expect(res.body.data).toEqual({ id, name: "Kos", type: "expense", is_default: false });
+    const detail = await api.get(`/api/v1/transactions/${trx.body.data.id}`).expect(200);
+    expect(detail.body.data.category).toBe("Kos");
+  });
+
+  it("PATCH menolak nama kosong, nama dobel, kategori bawaan, dan kategori user lain", async () => {
+    const { body } = await api.post("/api/v1/categories").send({ name: "Kos", type: "expense" }).expect(201);
+    const url = `/api/v1/categories/${body.data.id}`;
+    const empty = await api.patch(url).send({ name: " " }).expect(400);
+    expect(empty.body.error.details.fieldErrors.name).toEqual(["Nama kategori wajib diisi"]);
+    const dup = await api.patch(url).send({ name: "makanan" }).expect(409);
+    expect(dup.body.error.code).toBe("CATEGORY_ALREADY_EXISTS");
+    const builtIn = await api.patch("/api/v1/categories/cat_expense_makanan").send({ name: "Jajan" }).expect(400);
+    expect(builtIn.body.error.message).toBe("Kategori bawaan tidak bisa diubah");
+
+    const { token } = await new JoseTokenIssuer({ secret: JWT_SECRET, expiresIn: 3600 }).issue("usr_budi");
+    const budi = request.agent(app).set("Authorization", `Bearer ${token}`);
+    await budi.patch(url).send({ name: "Punya Budi" }).expect(404);
+    await budi.delete(url).expect(404);
+  });
+
+  it("DELETE menolak kategori yang masih dipakai dengan 409, lalu berhasil setelah transaksinya dihapus", async () => {
+    const { body } = await api.post("/api/v1/categories").send({ name: "Kos", type: "expense" }).expect(201);
+    const url = `/api/v1/categories/${body.data.id}`;
+    const trx = await api.post("/api/v1/transactions").send({ ...gojek, category_id: body.data.id }).expect(201);
+
+    const used = await api.delete(url).expect(409);
+    expect(used.body.error.code).toBe("CATEGORY_IN_USE");
+    await api.delete(`/api/v1/transactions/${trx.body.data.id}`).expect(204);
+    await api.delete(url).expect(204);
+    await api.delete(url).expect(404);
+    await api.delete("/api/v1/categories/cat_expense_makanan").expect(400);
+  });
+
   it("wajib login", async () => {
     await request(app).get("/api/v1/categories").expect(401);
+    await request(app).delete("/api/v1/categories/cat_1").expect(401);
   });
 });
 
@@ -424,8 +466,51 @@ describe("/api/v1/accounts", () => {
     expect(badBalance.body.error.details.fieldErrors.opening_balance).toEqual(["Saldo awal wajib berupa angka"]);
   });
 
+  it("PATCH mengubah sebagian field, dan saldo ikut bergeser mengikuti saldo awal", async () => {
+    const id = await createAccount(api, "BCA", 1_000_000);
+    await api.post("/api/v1/transactions").send({ ...gojek, account_id: id }).expect(201);
+
+    const renamed = await api.patch(`/api/v1/accounts/${id}`).send({ name: " bca  tabungan " }).expect(200);
+    expect(renamed.body.data).toMatchObject({ id, name: "bca tabungan", kind: "bank", opening_balance: 1_000_000, balance: 936_000 });
+    const corrected = await api.patch(`/api/v1/accounts/${id}`).send({ kind: "ewallet", opening_balance: 0 }).expect(200);
+    expect(corrected.body.data).toMatchObject({ name: "bca tabungan", kind: "ewallet", opening_balance: 0, balance: -64_000 });
+  });
+
+  it("PATCH menolak body kosong, nama dobel, saldo salah, dan akun user lain", async () => {
+    const id = await createAccount(api, "BCA");
+    await createAccount(api, "GoPay");
+    await api.patch(`/api/v1/accounts/${id}`).send({}).expect(400);
+    const dup = await api.patch(`/api/v1/accounts/${id}`).send({ name: "gopay" }).expect(409);
+    expect(dup.body.error).toMatchObject({ code: "ACCOUNT_ALREADY_EXISTS", details: { fieldErrors: { name: ["Akun gopay sudah ada"] } } });
+    const bad = await api.patch(`/api/v1/accounts/${id}`).send({ opening_balance: 1.5 }).expect(400);
+    expect(bad.body.error.details.fieldErrors.opening_balance).toEqual(["Saldo awal harus bilangan bulat"]);
+
+    const { token } = await new JoseTokenIssuer({ secret: JWT_SECRET, expiresIn: 3600 }).issue("usr_budi");
+    const budi = request.agent(app).set("Authorization", `Bearer ${token}`);
+    await budi.patch(`/api/v1/accounts/${id}`).send({ name: "Punya Budi" }).expect(404);
+    await budi.delete(`/api/v1/accounts/${id}`).expect(404);
+  });
+
+  it("DELETE menolak akun asal dan tujuan transfer dengan 409, dan menghapus akun yang tidak dipakai", async () => {
+    const from = await createAccount(api, "BCA", 1_000_000);
+    const to = await createAccount(api, "GoPay");
+    const unused = await createAccount(api, "Dompet lama");
+    await api
+      .post("/api/v1/transactions")
+      .send({ type: "transfer", amount: 50_000, account_id: from, to_account_id: to, occurred_at: gojek.occurred_at })
+      .expect(201);
+
+    for (const id of [from, to]) {
+      const res = await api.delete(`/api/v1/accounts/${id}`).expect(409);
+      expect(res.body.error.code).toBe("ACCOUNT_IN_USE");
+    }
+    await api.delete(`/api/v1/accounts/${unused}`).expect(204);
+    await api.delete(`/api/v1/accounts/${unused}`).expect(404);
+  });
+
   it("wajib login", async () => {
     await request(app).get("/api/v1/accounts").expect(401);
+    await request(app).delete("/api/v1/accounts/acc_1").expect(401);
   });
 });
 

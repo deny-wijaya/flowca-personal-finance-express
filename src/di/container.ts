@@ -23,7 +23,11 @@ import { createAuthController } from "../modules/auth/presentation/auth.controll
 import { systemClock, type Clock } from "../modules/transaction/application/clock.ts";
 import { BulkDeleteTransactions, BulkUpdateTransactions } from "../modules/transaction/application/bulk-transactions.ts";
 import { CreateAccount } from "../modules/transaction/application/create-account.ts";
+import { DeleteAccount } from "../modules/transaction/application/delete-account.ts";
 import { DeleteBudget } from "../modules/transaction/application/delete-budget.ts";
+import { DeleteCategory } from "../modules/transaction/application/delete-category.ts";
+import { RenameCategory } from "../modules/transaction/application/rename-category.ts";
+import { UpdateAccount } from "../modules/transaction/application/update-account.ts";
 import { ListBudgets } from "../modules/transaction/application/list-budgets.ts";
 import { SetBudget } from "../modules/transaction/application/set-budget.ts";
 import { CreateCategory } from "../modules/transaction/application/create-category.ts";
@@ -167,11 +171,15 @@ export function createContainer(overrides: ContainerOverrides = {}) {
   const categoryController = createCategoryController({
     listCategories: new ListCategories(categoryRepository),
     createCategory: new CreateCategory(categoryRepository),
+    renameCategory: new RenameCategory(categoryRepository),
+    deleteCategory: new DeleteCategory(categoryRepository),
   });
 
   const accountController = createAccountController({
     listAccounts: new ListAccounts(accountRepository),
     createAccount: new CreateAccount(accountRepository),
+    updateAccount: new UpdateAccount(accountRepository),
+    deleteAccount: new DeleteAccount(accountRepository),
   });
 
   const budgetController = createBudgetController({

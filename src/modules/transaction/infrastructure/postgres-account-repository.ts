@@ -1,9 +1,9 @@
 import { randomUUID } from "node:crypto";
-import { and, asc, eq, getTableColumns, or, sql } from "drizzle-orm";
+import { and, asc, eq, getTableColumns, or, sql, type SQL } from "drizzle-orm";
 import type { Database } from "../../../shared/database/database.ts";
-import { isUniqueViolation } from "../../../shared/database/errors.ts";
+import { isForeignKeyViolation, isUniqueViolation } from "../../../shared/database/errors.ts";
 import { toPage, type PageRequest } from "../../../shared/domain/pagination.ts";
-import { AccountAlreadyExistsError, type Account, type AccountWithBalance, type NewAccount } from "../domain/account.ts";
+import { AccountAlreadyExistsError, AccountInUseError, type Account, type AccountWithBalance, type NewAccount } from "../domain/account.ts";
 import type { AccountCursor, AccountPage, AccountRepository } from "../domain/account-repository.ts";
 import { accounts, transactions } from "./transaction.table.ts";
 
@@ -28,35 +28,19 @@ export class PostgresAccountRepository implements AccountRepository {
 
   async list(userId: string, page: PageRequest<AccountCursor>): Promise<AccountPage> {
     const { after } = page;
-    // Pemasukan dan transfer masuk dihitung positif, pengeluaran dan transfer keluar negatif.
-    // SUM bigint menghasilkan numeric (string di driver pg), jadi diubah ke number.
-    const balance = sql<number>`${accounts.openingBalance} + coalesce(sum(
-      case
-        when ${transactions.type} = 'income' then ${transactions.amount}
-        when ${transactions.type} = 'expense' then -${transactions.amount}
-        when ${transactions.toAccountId} = ${accounts.id} then ${transactions.amount}
-        else -${transactions.amount}
-      end), 0)`.mapWith(Number);
-
-    const rows = await this.#db
-      .select({ ...getTableColumns(accounts), balance })
-      .from(accounts)
-      .leftJoin(transactions, or(eq(transactions.accountId, accounts.id), eq(transactions.toAccountId, accounts.id)))
-      .where(
-        and(
-          eq(accounts.userId, userId),
-          after ? sql`(${accounts.createdAt}, ${accounts.id}) > (${after.createdAt.toISOString()}::timestamptz, ${after.id})` : undefined,
-        ),
-      )
-      // GROUP BY primary key: Postgres mengizinkan kolom lain dari tabel accounts ikut di-SELECT.
-      .groupBy(accounts.id)
+    const rows = await this.#selectWithBalance(
+      and(
+        eq(accounts.userId, userId),
+        after ? sql`(${accounts.createdAt}, ${accounts.id}) > (${after.createdAt.toISOString()}::timestamptz, ${after.id})` : undefined,
+      ),
+    )
       .orderBy(asc(accounts.createdAt), asc(accounts.id))
       .limit(page.limit + 1);
     return toPage(rows, page.limit, (account) => ({ createdAt: account.createdAt, id: account.id }));
   }
 
   async findById(userId: string, id: string): Promise<Account | null> {
-    const [row] = await this.#db.select().from(accounts).where(and(eq(accounts.id, id), eq(accounts.userId, userId)));
+    const [row] = await this.#db.select().from(accounts).where(ownedBy(userId, id));
     return row ?? null;
   }
 
@@ -75,4 +59,56 @@ export class PostgresAccountRepository implements AccountRepository {
       throw error;
     }
   }
+
+  async update(userId: string, id: string, data: NewAccount): Promise<AccountWithBalance | null> {
+    try {
+      const { name, kind, openingBalance } = data;
+      await this.#db.update(accounts).set({ name, kind, openingBalance }).where(ownedBy(userId, id));
+    } catch (error) {
+      if (isUniqueViolation(error)) throw new AccountAlreadyExistsError(data.name);
+      throw error;
+    }
+    // Saldo dihitung ulang, karena saldo awal mungkin berubah. Kosong kalau akunnya tidak ada atau milik user lain.
+    const [row] = await this.#selectWithBalance(ownedBy(userId, id));
+    return row ?? null;
+  }
+
+  async delete(userId: string, id: string): Promise<boolean> {
+    try {
+      const deleted = await this.#db.delete(accounts).where(ownedBy(userId, id)).returning({ id: accounts.id });
+      return deleted.length > 0;
+    } catch (error) {
+      // transactions.account_id dan to_account_id memakai ON DELETE NO ACTION, jadi Postgres menolak
+      // penghapusan akun yang masih dirujuk transaksi.
+      if (isForeignKeyViolation(error)) throw new AccountInUseError();
+      throw error;
+    }
+  }
+
+  /** SELECT akun beserta saldonya (query di komentar class). Pemanggil menambahkan ORDER BY dan LIMIT kalau perlu. */
+  #selectWithBalance(where: SQL | undefined) {
+    // Pemasukan dan transfer masuk dihitung positif, pengeluaran dan transfer keluar negatif.
+    // SUM bigint menghasilkan numeric (string di driver pg), jadi diubah ke number.
+    const balance = sql<number>`${accounts.openingBalance} + coalesce(sum(
+      case
+        when ${transactions.type} = 'income' then ${transactions.amount}
+        when ${transactions.type} = 'expense' then -${transactions.amount}
+        when ${transactions.toAccountId} = ${accounts.id} then ${transactions.amount}
+        else -${transactions.amount}
+      end), 0)`.mapWith(Number);
+
+    return (
+      this.#db
+        .select({ ...getTableColumns(accounts), balance })
+        .from(accounts)
+        .leftJoin(transactions, or(eq(transactions.accountId, accounts.id), eq(transactions.toAccountId, accounts.id)))
+        .where(where)
+        // GROUP BY primary key: Postgres mengizinkan kolom lain dari tabel accounts ikut di-SELECT.
+        .groupBy(accounts.id)
+    );
+  }
+}
+
+function ownedBy(userId: string, id: string) {
+  return and(eq(accounts.id, id), eq(accounts.userId, userId));
 }

@@ -28,6 +28,13 @@ export const createAccountBodySchema = z.object({
   opening_balance: z.number({ message: "Saldo awal wajib berupa angka" }),
 });
 
+/** PATCH /accounts/:id: minimal satu field, dengan aturan yang sama seperti POST. */
+export const updateAccountBodySchema = createAccountBodySchema
+  .partial()
+  .refine((body) => Object.values(body).some((value) => value !== undefined), { message: "Kirim minimal satu field yang mau diubah" });
+
+export const accountParamsSchema = z.object({ id: z.string().min(1) });
+
 export function toAccountDto(account: AccountWithBalance) {
   return {
     id: account.id,

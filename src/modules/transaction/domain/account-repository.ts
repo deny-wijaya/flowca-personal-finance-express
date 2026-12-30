@@ -14,4 +14,11 @@ export interface AccountRepository {
   findById(userId: string, id: string): Promise<Account | null>;
   /** Melempar AccountAlreadyExistsError kalau nama (tanpa beda huruf besar kecil) sudah dipakai user itu. */
   create(userId: string, input: NewAccount): Promise<AccountWithBalance>;
+  /** null kalau akun tidak ada atau milik user lain. Nama dobel melempar AccountAlreadyExistsError. */
+  update(userId: string, id: string, data: NewAccount): Promise<AccountWithBalance | null>;
+  /**
+   * false kalau akun tidak ada atau milik user lain. Melempar AccountInUseError kalau akun masih dipakai
+   * transaksi, baik sebagai akun transaksi maupun tujuan transfer.
+   */
+  delete(userId: string, id: string): Promise<boolean>;
 }
