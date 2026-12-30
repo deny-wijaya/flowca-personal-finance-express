@@ -10,6 +10,17 @@
 - Every change to a `*.table.ts` file ships with its migration from `npm run db:generate` in the same commit.
 - Before finishing: `npm run verify` (typecheck, lint, test, build).
 
+# Bug fixes: test several scenarios
+
+After every bug fix, Claude runs the tests itself before reporting it as done. The owner should not have to ask for this or test it first.
+
+- Reproduce the bug before changing the code, then repeat the same steps after the fix to confirm it is gone.
+- Test at least three scenarios: the reported case, edge cases (for example empty data, boundary values, invalid input, or another user's data), and other flows that use the same code.
+- Add an automated regression test for the bug. If that is not possible, say why in the report.
+- Use the local or test database, never production data.
+- If a scenario fails, fix it and rerun all scenarios.
+- In the final report, briefly list the scenarios tested and their results, including anything not tested.
+
 # Architecture contract
 
 The full contract is `docs/ARCHITECTURE.md`. It is enforced by `eslint.config.js`, `src/architecture.test.ts`, the pre-push hook, and CI.
